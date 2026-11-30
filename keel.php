@@ -3,7 +3,7 @@
  * Plugin Name:       Keel Speed & Security
  * Plugin URI:        https://keelwp.com/download/
  * Description:       Speed, caching, SEO, security, firewall, monitoring, backups and everyday site tools in one place, with a visual settings page where every option is explained. Made by WP to Headless.
- * Version:           1.2.6
+ * Version:           1.2.7
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Author:            WpToHeadless
@@ -50,7 +50,7 @@ if ( defined( 'KEEL_FILE' ) || function_exists( 'mp_setting' ) ) {
 }
 unset( $keel_active );
 
-define( 'KEEL_VERSION', '1.2.6' );
+define( 'KEEL_VERSION', '1.2.7' );
 define( 'KEEL_EDITION', $keel_edition );
 define( 'KEEL_EDITION_RANK', $keel_rank );
 define( 'KEEL_FILE', __FILE__ );
@@ -65,10 +65,9 @@ foreach ( array( 'DEVICE_COOKIE', 'DISABLE_2FA', 'DISABLE_CUSTOM_LOGIN', 'DISABL
 }
 unset( $keel_const );
 
-require_once KEEL_DIR . '/inc/paths.php';
-require_once KEEL_DIR . '/inc/kses.php';
-require_once KEEL_DIR . '/inc/migrate.php';
-keel_migrate_prefix();
+// Option names used by every module.
+define( 'KEEL_SETTINGS_OPTION', 'keel_settings' );
+define( 'KEEL_DISABLED_OPTION', 'keel_disabled_sections' );
 
 // Who makes Keel (shown in wp-admin: sidebar, Plugins screen, upgrade boxes).
 define( 'KEEL_AUTHOR', 'WP to Headless' );
@@ -97,6 +96,7 @@ $keel_modules = array(
 	'speed-tweaks', // Heartbeat, revisions, upload resizing, hover prefetch.
 	'security', // Hardening, security log, "admin" username warning.
 	'alerts', // New-device and new-administrator emails.
+	'digest', // Warnings collected into one email a day.
 	'firewall', // Lockouts, file probing, whitelist, scanner bots, attack patterns, REST limits.
 	'login', // Custom login URL + branded login page.
 	'two-factor', // Email codes / authenticator app.
@@ -106,8 +106,7 @@ $keel_modules = array(
 	'forms', // Bot and spam checks on every form.
 	'server-rules', // Htaccess hardening, browser cache rules, install lock.
 	'threat-scan', // Known vulnerabilities.
-	'malware', // Malware scan (files.
-	'malware-clean', // Quarantine, official repair, neutralize, scheduled scans.
+	'file-scan', // Malware scan (files.
 	'watchdog', // PHP fatal error and failing email alerts.
 	'backups', // Database and file backups, before updates, S3 copy.
 	'software-check', // Outdated software + WPScan vulnerabilities.
@@ -140,12 +139,51 @@ if ( is_admin() ) {
 	$keel_modules[] = 'admin';
 }
 
-foreach ( $keel_modules as $keel_module ) {
-	if ( is_file( KEEL_DIR . '/inc/' . $keel_module . '.php' ) ) {
-		require_once KEEL_DIR . '/inc/' . $keel_module . '.php';
+// During an update the files are replaced one by one. Keel starts only when all of them are
+// there: a request that arrives in between runs without Keel instead of crashing.
+$keel_missing = array();
+foreach ( array_merge( array( 'paths', 'kses', 'migrate', 'page-cache-lib' ), $keel_modules ) as $keel_module ) {
+	if ( ! is_file( KEEL_DIR . '/inc/' . $keel_module . '.php' ) ) {
+		$keel_missing[] = $keel_module . '.php';
 	}
 }
-unset( $keel_modules, $keel_module );
+if ( $keel_missing ) {
+	add_action(
+		'admin_notices',
+		function () use ( $keel_missing ) {
+			if ( current_user_can( 'activate_plugins' ) ) {
+				/* translators: %s: file names */
+				echo '<div class="notice notice-error"><p>' . esc_html( sprintf( __( 'Keel is not running: some of its files are missing (%s). If it is being updated, reload this page in a minute. Otherwise install Keel again; your settings are kept.', 'keel-speed-security' ), implode( ', ', array_slice( $keel_missing, 0, 5 ) ) ) ) . '</p></div>';
+			}
+		}
+	);
+	unset( $keel_modules, $keel_module, $keel_missing );
+	return;
+}
+
+require_once KEEL_DIR . '/inc/paths.php';
+require_once KEEL_DIR . '/inc/kses.php';
+require_once KEEL_DIR . '/inc/migrate.php';
+keel_migrate_prefix();
+
+foreach ( $keel_modules as $keel_module ) {
+	$keel_file = KEEL_DIR . '/inc/' . $keel_module . '.php';
+	// The update can also start right after the check above: give the file a second to come back.
+	for ( $keel_try = 0; $keel_try < 20 && ! is_file( $keel_file ); $keel_try++ ) {
+		usleep( 50000 );
+		clearstatcache( true, $keel_file );
+	}
+	if ( ! is_file( $keel_file ) || false === include_once $keel_file ) {
+		// Half of Keel is loaded and would fail later: answer like WordPress does during updates.
+		status_header( 503 );
+		nocache_headers();
+		header( 'Retry-After: 10' );
+		header( 'Content-Type: text/html; charset=utf-8' );
+		echo '<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Maintenance</title><p style="font:16px sans-serif;margin:40px">Briefly unavailable for scheduled maintenance. Check back in a minute.</p>';
+		exit;
+	}
+}
+unset( $keel_modules, $keel_module, $keel_missing, $keel_file, $keel_try );
 
 // Activation / deactivation.
 

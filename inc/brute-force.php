@@ -44,27 +44,19 @@ function keel_user_unlock( $user_id ) {
  */
 function keel_account_known( $user, $ip ) {
 	$name = defined( 'KEEL_DEVICE_COOKIE' ) ? KEEL_DEVICE_COOKIE : 'keel_device';
-	if ( function_exists( 'keel_trusted_devices' ) && ! empty( $_COOKIE[ $name ] ) && function_exists( 'keel_device_key' ) ) {
-		$hash = hash_hmac( 'sha256', sanitize_key( wp_unslash( $_COOKIE[ $name ] ) ), keel_device_key() );
-		if ( isset( keel_trusted_devices( $user->ID )[ $hash ] ) ) {
+	if ( function_exists( 'keel_trusted_devices' ) && ! empty( $_COOKIE[ $name ] ) && function_exists( 'keel_device_listed' ) ) {
+		if ( '' !== keel_device_listed( $user->ID, sanitize_key( wp_unslash( $_COOKIE[ $name ] ) ) ) ) {
 			return 'device';
 		}
 	}
-	$net = function ( $address ) {
-		$bin = @inet_pton( (string) $address ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( false === $bin ) {
-			return '';
-		}
-		return 4 === strlen( $bin ) ? substr( $bin, 0, 3 ) : substr( $bin, 0, 6 ); // IPv4 /24, IPv6 /48.
-	};
-	$mine      = $net( $ip );
+	$mine      = keel_ip_network( $ip );
 	$countries = array();
 	foreach ( (array) get_user_meta( $user->ID, '_keel_login_history', true ) as $login ) {
 		$seen = (string) ( $login['ip'] ?? '' );
 		if ( '' === $seen ) {
 			continue;
 		}
-		if ( $seen === $ip || ( '' !== $mine && $net( $seen ) === $mine ) ) {
+		if ( $seen === $ip || ( '' !== $mine && keel_ip_network( $seen ) === $mine ) ) {
 			return 'network';
 		}
 		if ( function_exists( 'keel_country_for_ip' ) ) {
@@ -76,6 +68,70 @@ function keel_account_known( $user, $ip ) {
 		return 'country';
 	}
 	return '';
+}
+
+/**
+ * First part of an address: /24 for IPv4, /48 for IPv6.
+ *
+ * @param string $ip Address.
+ * @return string Hex, or ''.
+ */
+function keel_ip_network( $ip ) {
+	$bin = @inet_pton( (string) $ip ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	return false === $bin ? '' : bin2hex( 4 === strlen( $bin ) ? substr( $bin, 0, 3 ) : substr( $bin, 0, 6 ) );
+}
+
+/**
+ * The account a login form was filled in for.
+ *
+ * @param string $username Username or email.
+ * @return WP_User|false
+ */
+function keel_login_account( $username ) {
+	$user = '' === (string) $username ? false : get_user_by( 'login', $username );
+	return ! $user && is_email( $username ) ? get_user_by( 'email', $username ) : $user;
+}
+
+/**
+ * Whether this address is known for a login: the owner's trusted device or network, or an address
+ * your own people log in from. Wrong passwords from here never block anyone.
+ *
+ * @param string $username Username or email typed.
+ * @return bool
+ */
+function keel_login_known_here( $username ) {
+	$ip   = keel_client_ip();
+	$user = keel_login_account( $username );
+	return ( $user && in_array( keel_account_known( $user, $ip ), array( 'device', 'network' ), true ) ) || keel_firewall_staff_address( $ip );
+}
+
+/**
+ * Known devices and networks are never blocked, so guessing from them is slowed down: after 10
+ * failures in 15 minutes, the next try waits until the oldest of them is 15 minutes old.
+ * Failures from this address count, and those on the same account from the same network
+ * (but not with the owner's own trusted device).
+ *
+ * @param string $username Username or email typed.
+ * @return int Seconds to wait, or 0.
+ */
+function keel_login_pause( $username ) {
+	$ip = keel_client_ip();
+	if ( ! keel_setting( 'limit_login_enabled' ) || keel_ip_is_trusted( $ip ) || ! keel_login_known_here( $username ) ) {
+		return 0;
+	}
+	global $wpdb;
+	$net    = keel_ip_network( $ip );
+	$user   = keel_login_account( $username );
+	$names  = $user ? array( strtolower( $user->user_login ), strtolower( $user->user_email ) ) : array( strtolower( (string) $username ) );
+	$device = $user && 'device' === keel_account_known( $user, $ip );
+	$rows   = $wpdb->get_results( $wpdb->prepare( "SELECT ip, username, created FROM %i WHERE channel = 'security' AND type IN ('login_failed','2fa_failed') AND created > %d ORDER BY id DESC LIMIT 2000", keel_table( 'log' ), time() - 15 * MINUTE_IN_SECONDS ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$times  = array();
+	foreach ( (array) $rows as $row ) {
+		if ( $row->ip === $ip || ( ! $device && '' !== $net && in_array( strtolower( $row->username ), $names, true ) && keel_ip_network( $row->ip ) === $net ) ) {
+			$times[] = (int) $row->created;
+		}
+	}
+	return count( $times ) < 10 ? 0 : max( 1, $times[9] + 15 * MINUTE_IN_SECONDS - time() );
 }
 
 /**
@@ -119,7 +175,7 @@ function keel_user_lockout_check( $username ) {
 		$since = max( time() - max( 1, (int) keel_setting( 'limit_login_days' ) ) * DAY_IN_SECONDS, (int) get_user_meta( $user->ID, '_keel_user_lock_reset', true ) );
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
 		$last_ok = (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(created) FROM %i WHERE channel = 'security' AND type = 'login_ok' AND username = %s", keel_table( 'log' ), $user->user_login ) );
-		$rows    = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips FROM %i WHERE channel = 'security' AND type IN ('login_failed','2fa_failed','login_hidden') AND username IN (%s, %s) AND created > %d", keel_table( 'log' ), $user->user_login, $user->user_email, max( $since, $last_ok ) ) );
+		$rows    = $wpdb->get_row( $wpdb->prepare( "SELECT COUNT(*) AS n, COUNT(DISTINCT ip) AS ips FROM %i WHERE channel = 'security' AND type IN ('login_failed','2fa_failed') AND username IN (%s, %s) AND created > %d", keel_table( 'log' ), $user->user_login, $user->user_email, max( $since, $last_ok ) ) );
 		if ( ! $rows || (int) $rows->n < $limit || (int) $rows->ips < 2 ) {
 			// phpcs:enable
 			return false;
@@ -131,7 +187,7 @@ function keel_user_lockout_check( $username ) {
 		keel_lockout_notify( 'user-' . $user->ID, $message );
 
 		// Block the addresses that already took part, unless the owner uses them.
-		$ips = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT ip FROM %i WHERE channel = 'security' AND type IN ('login_failed','2fa_failed','login_hidden') AND username IN (%s, %s) AND created > %d LIMIT 300", keel_table( 'log' ), $user->user_login, $user->user_email, max( $since, $last_ok ) ) );
+		$ips = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT ip FROM %i WHERE channel = 'security' AND type IN ('login_failed','2fa_failed') AND username IN (%s, %s) AND created > %d LIMIT 300", keel_table( 'log' ), $user->user_login, $user->user_email, max( $since, $last_ok ) ) );
 		// phpcs:enable
 		/* translators: %s: username */
 		$why = sprintf( __( 'for guessing the password of %s during an attack', 'keel-speed-security' ), $user->user_login );
@@ -142,10 +198,9 @@ function keel_user_lockout_check( $username ) {
 		}
 
 		// Tell the owner: nothing to do, their usual way in still works.
-		wp_mail(
-			$user->user_email,
-			/* translators: %s: site name */
-			sprintf( __( '[%s] Someone is trying to guess your password', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
+		keel_notify_user(
+			$user,
+			__( 'Someone is trying to guess your password', 'keel-speed-security' ),
 			sprintf(
 				"%s\n\n%s\n\n%s",
 				/* translators: 1: failures, 2: addresses */
@@ -178,6 +233,21 @@ function keel_user_lockout_check( $username ) {
 	}
 	return false;
 }
+
+// Too many mistakes in a row from a known device or network: a short wait, never a block.
+add_filter(
+	'authenticate',
+	function ( $user, $username ) {
+		$wait = '' === (string) $username ? 0 : (int) ceil( keel_login_pause( $username ) / MINUTE_IN_SECONDS );
+		if ( ! $wait ) {
+			return $user;
+		}
+		/* translators: %d: minutes */
+		return new WP_Error( 'keel_locked', sprintf( _n( 'Too many tries in a row. Wait %d minute, then try again. Your account is not locked.', 'Too many tries in a row. Wait %d minutes, then try again. Your account is not locked.', $wait, 'keel-speed-security' ), $wait ) );
+	},
+	92,
+	2
+);
 
 // Locked accounts (and accounts locked by an administrator) cannot log in with a password.
 add_filter(
@@ -228,12 +298,7 @@ function keel_lockout_notify( $key, $message ) {
 		return;
 	}
 	set_transient( 'keel_lock_mail_' . md5( $key ), 1, HOUR_IN_SECONDS );
-	wp_mail(
-		function_exists( 'keel_admin_emails' ) ? keel_admin_emails() : array( get_option( 'admin_email' ) ),
-		/* translators: %s: site name */
-		sprintf( __( '[%s] Login attack blocked', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
-		$message . "\n\n" . sprintf( /* translators: %s: address */ __( 'See every block: %s', 'keel-speed-security' ), keel_admin_url( 'firewall', 'blocked' ) )
-	);
+	keel_warn( __( 'Login attack blocked', 'keel-speed-security' ), $message . "\n" . sprintf( /* translators: %s: address */ __( 'See every block: %s', 'keel-speed-security' ), keel_admin_url( 'firewall', 'blocked' ) ) );
 }
 
 // Address blocks from the firewall are emailed too.

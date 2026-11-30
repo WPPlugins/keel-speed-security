@@ -88,35 +88,56 @@ add_action(
 /**
  * Undo everything outside the database.
  */
-function keel_deactivate() {
+function keel_deactivate( $network = false ) {
+	$network = $network && is_multisite();
+
 	// Modules hook in here (page cache, object cache, blocklists).
 	do_action( 'keel_deactivate' );
 
-	// Htaccess rules.
-	if ( in_array( keel_server_type(), array( 'apache', 'litespeed' ), true ) ) {
-		require_once ABSPATH . 'wp-admin/includes/misc.php';
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		$root = get_home_path() . '.htaccess';
-		if ( file_exists( $root ) ) {
-			insert_with_markers( $root, KEEL_RULES_MARKER, array() );
-			insert_with_markers( $root, KEEL_BROWSER_CACHE_MARKER, array() );
-			insert_with_markers( $root, 'Keel Bans', array() ); // KEEL_BANS_MARKER.
-		}
-		$uploads = trailingslashit( wp_get_upload_dir()['basedir'] ) . '.htaccess';
-		if ( file_exists( $uploads ) ) {
-			insert_with_markers( $uploads, KEEL_RULES_MARKER, array() );
+	// The root .htaccess belongs to the whole network.
+	if ( ! is_multisite() || $network || is_main_site() ) {
+		foreach ( array_unique( array( keel_home_dir(), keel_wp_dir() ) ) as $dir ) {
+			keel_htaccess_remove( trailingslashit( $dir ) . '.htaccess', array( KEEL_RULES_MARKER, KEEL_BROWSER_CACHE_MARKER, 'Keel Bans' ) ); // KEEL_BANS_MARKER.
 		}
 	}
 
-	// Scheduled tasks.
-	foreach ( array( 'keel_blocklists_update', 'keel_blocklists_update_now', 'keel_geo_update', 'keel_integrity_scan', KEEL_WPSCAN_CRON, KEEL_REPORT_CRON, KEEL_DB_CRON, 'keel_assets_gc', 'keel_hub_bans_sync', 'keel_hub_bans_sync_hourly', 'keel_malware_bg', 'keel_malware_cron', 'keel_admin_watch' ) as $hook ) {
-		wp_clear_scheduled_hook( $hook );
+	if ( ! $network ) {
+		keel_deactivate_site();
+		flush_rewrite_rules( false );
+		return;
+	}
+	$offset = 0;
+	do {
+		$sites = get_sites( array( 'fields' => 'ids', 'number' => 100, 'offset' => $offset, 'network_id' => get_current_network_id(), 'orderby' => 'id' ) );
+		foreach ( $sites as $site ) {
+			switch_to_blog( (int) $site );
+			keel_deactivate_site();
+			delete_option( 'rewrite_rules' ); // Built again on the site's next visit.
+			restore_current_blog();
+		}
+		$offset += 100;
+	} while ( count( $sites ) === 100 );
+}
+
+/**
+ * Deactivation, for the current site: uploads rules, all of Keel's scheduled tasks, caches.
+ */
+function keel_deactivate_site() {
+	keel_htaccess_remove( trailingslashit( wp_get_upload_dir()['basedir'] ) . '.htaccess', array( KEEL_RULES_MARKER ) );
+
+	$hooks = array();
+	foreach ( (array) _get_cron_array() as $events ) {
+		foreach ( array_keys( (array) $events ) as $hook ) {
+			if ( 0 === strpos( (string) $hook, 'keel_' ) ) {
+				$hooks[ $hook ] = 1;
+			}
+		}
+	}
+	foreach ( array_keys( $hooks ) as $hook ) {
+		wp_unschedule_hook( $hook );
 	}
 
-	// Caches.
 	foreach ( array( 'page', 'rest', 'assets' ) as $type ) {
 		keel_cache_rmdir( keel_cache_dir( $type ) );
 	}
-
-	flush_rewrite_rules( false );
 }

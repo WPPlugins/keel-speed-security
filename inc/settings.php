@@ -9,8 +9,6 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const KEEL_SETTINGS_OPTION = 'keel_settings';
-const KEEL_DISABLED_OPTION = 'keel_disabled_sections';
 
 /**
  * The full Keel structure.
@@ -60,6 +58,13 @@ function keel_settings_schema() {
 							'default' => '',
 							'label'   => __( 'Send reports and alerts to', 'keel-speed-security' ),
 							'help'    => __( 'One email address. Only this address gets them, not every administrator. Left empty, they go to the site admin email (Settings > General).', 'keel-speed-security' ),
+						),
+						'warnings_daily' => array(
+							'type'    => 'toggle',
+							'default' => 1,
+							'badge'   => 'recommended',
+							'label'   => __( 'One daily email', 'keel-speed-security' ),
+							'help'    => __( 'Everything that can wait (warnings, new-login notices to this address, administrators added by an administrator, the weekly summary) is sent together in the morning; nothing is sent on quiet days. When your Keel Hub sends its alerts to the same address, the Hub puts all your sites in its own daily email. Only serious problems come straight away: malware rated critical, changed or unknown WordPress files, PHP in uploads, an administrator that neither an administrator nor your host added (or a password login to a host account), or a stolen session (another address and another browser). Off: every message is its own email.', 'keel-speed-security' ),
 						),
 					),
 				),
@@ -538,8 +543,14 @@ function keel_settings_schema() {
 							'type'    => 'toggle',
 							'default' => 1,
 							'badge'   => 'recommended',
-							'label'   => __( 'Tell all administrators about new administrators', 'keel-speed-security' ),
-							'help'    => __( 'A hidden new administrator is the first thing an attacker creates. Every administrator gets an email the moment it happens.', 'keel-speed-security' ),
+							'label'   => __( 'Tell me about new administrators', 'keel-speed-security' ),
+							'help'    => __( 'A hidden new administrator is the first thing an attacker creates. Added by an administrator, WP-CLI or your host: in the daily email. Otherwise you are told at once.', 'keel-speed-security' ),
+						),
+						'host_admins'      => array(
+							'type'    => 'text',
+							'default' => '',
+							'label'   => __( 'Administrator accounts of your hosting company', 'keel-speed-security' ),
+							'help'    => __( 'Usernames, separated by commas, of accounts your host adds by itself for support or one-click login. When one appears, it goes in the daily email. Hosts log in without a password: if someone uses a password or an application password for one, or resets its password, you are told at once. WP Engine\'s own account (wpengine) is recognised on WP Engine.', 'keel-speed-security' ),
 						),
 					),
 				),
@@ -640,11 +651,21 @@ function keel_settings_schema() {
 							'help'    => __( 'A first block is temporary, so a person who mistyped can try again later.', 'keel-speed-security' ),
 							'depends' => 'limit_login_enabled',
 						),
+						'hidden_login_opens'    => array(
+							'type'    => 'number',
+							'default' => 3,
+							'min'     => 0,
+							'max'     => 50,
+							'unit'    => __( 'times in 1 hour', 'keel-speed-security' ),
+							'label'   => __( 'Block after opening the hidden login page', 'keel-speed-security' ),
+							'help'    => __( 'Only when the login address is hidden (Login & accounts > Login page). Opening wp-login.php or wp-admin this many times within an hour blocks the address for the time above. Addresses where someone who can edit the site logged in during the last 30 days, and "Always allow" addresses, are not blocked by this. 0 = off.', 'keel-speed-security' ),
+							'depends' => 'limit_login_enabled',
+						),
 						'hidden_login_ban'      => array(
 							'type'    => 'toggle',
 							'default' => 0,
 							'label'   => __( 'Ban for good anyone who tries to log in on wp-login.php', 'keel-speed-security' ),
-							'help'    => __( 'Only when the login address is hidden (Login & accounts > Login page). Your real users log in on the new address, so anyone sending a username and password to the old one is a bot or an attacker, and is banned on the first try. Just opening the old address still counts as a failed login. Whitelisted addresses are never banned.', 'keel-speed-security' ),
+							'help'    => __( 'Only when the login address is hidden (Login & accounts > Login page). Your real users log in on the new address, so sending a username that does not exist to the old one is a bot or an attacker, and is banned on the first try. Real usernames keep the normal limit; just opening the page has its own limit above. Whitelisted addresses are never banned.', 'keel-speed-security' ),
 							'depends' => 'limit_login_enabled',
 						),
 						'lockout_sitewide'      => array(
@@ -715,8 +736,8 @@ function keel_settings_schema() {
 						'lockout_notify'        => array(
 							'type'    => 'toggle',
 							'default' => 0,
-							'label'   => __( 'Email me about each block', 'keel-speed-security' ),
-							'help'    => __( 'One email per address or account per hour, to the reports address. The weekly email sums them up anyway.', 'keel-speed-security' ),
+							'label'   => __( 'Include blocks in the warning email', 'keel-speed-security' ),
+							'help'    => __( 'Sent to the reports address, with the other warnings (Setup > Notifications). The weekly email sums them up anyway.', 'keel-speed-security' ),
 						),
 					),
 				),
@@ -955,7 +976,7 @@ function keel_settings_schema() {
 							'default' => 1,
 							'badge'   => 'recommended',
 							'label'   => __( 'Turn off the code editor in wp-admin', 'keel-speed-security' ),
-							'help'    => __( 'Removes the theme and plugin file editor, so a stolen admin login cannot be used to insert malicious code.', 'keel-speed-security' ),
+							'help'    => __( 'Removes the theme and plugin file editor, so a stolen admin login cannot be used to insert malicious code. If your host or wp-config.php turns the editor off (DISALLOW_FILE_EDIT), it stays hidden even when this is off.', 'keel-speed-security' ),
 						),
 						'disable_customizer'    => array(
 							'type'    => 'toggle',
@@ -1066,13 +1087,13 @@ function keel_settings_schema() {
 					'title'       => __( 'Malware scan', 'keel-speed-security' ),
 					'icon'        => 'shield',
 					'description' => __( 'Reads every file and the database for malware, backdoors, hidden spam and card skimmers, and watches who is an administrator.', 'keel-speed-security' ),
-					'panel'       => 'keel_panel_malware',
+					'panel'       => 'keel_panel_file_scan',
 					'fields'      => array(
 						'malware_scope'    => array(
 							'type'    => 'select',
 							'default' => 'site',
 							'label'   => __( 'What to scan', 'keel-speed-security' ),
-							'help'    => __( 'Scheduled scans read this WordPress folder. Malware can also hide next to WordPress, in other sites or old copies on the same hosting account: choose "The whole hosting account", or tick the box next to the scan button for one scan. Other WordPress sites found there are checked against the official WordPress and plugin files first.', 'keel-speed-security' ),
+							'help'    => __( 'Scheduled scans read this WordPress folder. Malware can also hide next to WordPress, in other sites or old copies on the same hosting account: choose "The whole hosting account", or turn on "Full scan" next to the scan button for one scan. Other WordPress sites found there are checked against the official WordPress and plugin files first. If Keel cannot scan the account folder, only this WordPress folder is scanned.', 'keel-speed-security' ),
 							'options' => array(
 								'site'    => __( 'Only this WordPress folder (recommended)', 'keel-speed-security' ),
 								'account' => __( 'The whole hosting account', 'keel-speed-security' ),
@@ -1088,7 +1109,7 @@ function keel_settings_schema() {
 							'default' => 1,
 							'badge'   => 'recommended',
 							'label'   => __( 'Watch the administrator list', 'keel-speed-security' ),
-							'help'    => __( 'Every 5 minutes the administrators are compared with a saved list. Malware often adds an administrator straight into the database, which skips WordPress (and its alerts); this catches it and emails you at once.', 'keel-speed-security' ),
+							'help'    => __( 'Every 5 minutes the administrators are compared with a saved list. Malware often adds an administrator straight into the database, which skips WordPress (and its alerts); this catches it and emails you at once. Accounts of your hosting company (Login & accounts > Login alerts) go in the daily email.', 'keel-speed-security' ),
 						),
 						'malware_exclude'  => array(
 							'type'    => 'paths',
@@ -1186,7 +1207,7 @@ function keel_settings_schema() {
 							'default' => 1,
 							'badge'   => 'recommended',
 							'label'   => __( 'Email me when a page crashes with a PHP error', 'keel-speed-security' ),
-							'help'    => __( 'With the file, line and address, and which plugin or theme it comes from. The same error is emailed at most once an hour.', 'keel-speed-security' ),
+							'help'    => __( 'With the file, line and address, and which plugin or theme it comes from. Sent with the other warnings (Setup > Notifications).', 'keel-speed-security' ),
 						),
 					),
 				),

@@ -200,8 +200,15 @@ function keel_firewall_ban( $ip, $minutes, $reason, $count = 0, $detail = '', $p
 		return '';
 	}
 
-	$now     = time();
-	$row     = keel_firewall_row( $ip );
+	// Addresses your own people log in from are never banned for good.
+	$now   = time();
+	$row   = keel_firewall_row( $ip );
+	$staff = keel_firewall_staff_address( $ip );
+	$asked = $permanent && ! $staff;
+	if ( keel_firewall_ban_stands( $row, $reason, $asked ) ) {
+		return '';
+	}
+	$permanent = $asked;
 	$days    = max( 1, (int) keel_setting( 'perma_days' ) );
 	$strikes = $row && $row->strikes ? (array) json_decode( $row->strikes, true ) : array();
 	$strikes = array_values(
@@ -213,27 +220,47 @@ function keel_firewall_ban( $ip, $minutes, $reason, $count = 0, $detail = '', $p
 		)
 	);
 
-	if ( ! $permanent && keel_setting( 'perma_enabled' ) && count( $strikes ) >= max( 1, (int) keel_setting( 'perma_blocks' ) ) ) {
+	if ( ! $permanent && ! $staff && keel_setting( 'perma_enabled' ) && count( $strikes ) >= max( 1, (int) keel_setting( 'perma_blocks' ) ) ) {
 		$permanent = true;
 	}
 	$strikes[] = $now;
 
+	// Requests from one address often arrive together. Only the first one changes the row, so a
+	// block is logged once and is one strike.
 	global $wpdb;
-	$wpdb->replace( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-		keel_table( 'bans' ),
-		array(
-			'ip'        => $ip,
-			'until'     => $permanent ? KEEL_FW_FOREVER : $now + max( 1, (int) $minutes ) * MINUTE_IN_SECONDS,
-			'reason'    => $reason,
-			'hits'      => (int) $count,
-			'created'   => $now,
-			'permanent' => $permanent ? 1 : 0,
-			'strikes'   => wp_json_encode( array_slice( $strikes, -50 ) ),
-			'detail'    => substr( (string) $detail, 0, 2000 ),
-			'reset_at'  => $row ? (int) $row->reset_at : 0,
-		),
-		array( '%s', '%d', '%s', '%d', '%d', '%d', '%s', '%s', '%d' )
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery
+	if ( ! $row ) {
+		$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO %i (ip, until, reason, hits, created, permanent, reset_at) VALUES (%s, 0, '', 0, 0, 0, 0)", keel_table( 'bans' ), $ip ) );
+	}
+	$changed = $wpdb->query(
+		$wpdb->prepare(
+			'UPDATE %i SET until = %d, reason = %s, hits = %d, created = %d, permanent = %d, strikes = %s, detail = %s WHERE ip = %s AND until = %d AND created = %d AND permanent = %d',
+			keel_table( 'bans' ),
+			$permanent ? KEEL_FW_FOREVER : $now + max( 1, (int) $minutes ) * MINUTE_IN_SECONDS,
+			$reason,
+			(int) $count,
+			$now,
+			$permanent ? 1 : 0,
+			wp_json_encode( array_slice( $strikes, -50 ) ),
+			substr( (string) $detail, 0, 2000 ),
+			$ip,
+			$row ? (int) $row->until : 0,
+			$row ? (int) $row->created : 0,
+			$row ? (int) $row->permanent : 0
+		)
 	);
+	// phpcs:enable
+	if ( ! $changed ) {
+		// Another request was first. A ban for good still replaces its shorter block.
+		static $again = false;
+		if ( $asked && ! $again ) {
+			$again  = true;
+			$result = keel_firewall_ban( $ip, $minutes, $reason, $count, $detail, true );
+			$again  = false;
+			return $result;
+		}
+		return '';
+	}
 	keel_firewall_recount();
 	delete_transient( 'keel_dashboard_data' );
 	if ( $permanent ) {
@@ -241,6 +268,21 @@ function keel_firewall_ban( $ip, $minutes, $reason, $count = 0, $detail = '', $p
 	}
 
 	return $permanent ? 'permanent' : 'temporary';
+}
+
+/**
+ * Whether the current ban of an address already covers a new one.
+ *
+ * @param object|null $row Bans table row.
+ * @param string      $reason New reason.
+ * @param bool        $permanent Whether the new ban is for good.
+ * @return bool
+ */
+function keel_firewall_ban_stands( $row, $reason, $permanent ) {
+	if ( ! $row || (int) $row->until <= time() ) {
+		return false;
+	}
+	return (int) $row->permanent || ( $reason === $row->reason && ! $permanent );
 }
 
 /**
@@ -646,7 +688,7 @@ add_filter(
  * @return string[]
  */
 function keel_firewall_login_types() {
-	return array( 'login_failed', '2fa_failed', 'login_hidden' );
+	return array( 'login_failed', '2fa_failed' ); // Opening the hidden login page has its own limit.
 }
 
 /**
@@ -656,8 +698,8 @@ function keel_firewall_login_types() {
  */
 function keel_firewall_login_check( $username ) {
 	$ip = keel_client_ip();
-	if ( keel_ip_is_trusted( $ip ) ) {
-		return;
+	if ( keel_ip_is_trusted( $ip ) || keel_login_known_here( $username ) ) {
+		return; // Never blocked; see keel_login_pause().
 	}
 
 	// Fake username: block straight away.
@@ -737,6 +779,47 @@ add_action(
 );
 
 /**
+ * Block an address that keeps opening the hidden login page (3 times within an hour by default).
+ */
+function keel_firewall_hidden_login_opened() {
+	$limit = (int) keel_setting( 'hidden_login_opens' );
+	$ip    = keel_client_ip();
+	if ( $limit < 1 || ! keel_setting( 'limit_login_enabled' ) || keel_ip_is_trusted( $ip ) || keel_firewall_ban_for( $ip ) ) {
+		return;
+	}
+	$counted = keel_firewall_count( $ip, array( 'login_hidden' ), 60 );
+	if ( $counted['count'] < $limit || keel_firewall_staff_address( $ip ) ) {
+		return;
+	}
+	$minutes = max( 1, (int) keel_setting( 'limit_login_hours' ) ) * 60;
+	/* translators: %d: times */
+	$why  = sprintf( _n( 'for opening the hidden login page %d time within an hour', 'for opening the hidden login page %d times within an hour', $counted['count'], 'keel-speed-security' ), $counted['count'] );
+	$kind = keel_firewall_ban( $ip, $minutes, 'hidden_login', $counted['count'], $why );
+	if ( $kind ) {
+		keel_security_log( 'lockout', keel_firewall_ban_message( $kind, $minutes, $why ) );
+	}
+}
+
+/**
+ * Whether someone who can edit the site logged in from an address in the last 30 days: an
+ * expired session or an old bookmark must not lock them out. Customers do not count.
+ *
+ * @param string $ip Address.
+ * @return bool
+ */
+function keel_firewall_staff_address( $ip ) {
+	global $wpdb;
+	$names = $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT username FROM %i WHERE ip = %s AND channel = 'security' AND type = 'login_ok' AND created > %d LIMIT 20", keel_table( 'log' ), $ip, time() - 30 * DAY_IN_SECONDS ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	foreach ( (array) $names as $name ) {
+		$user = get_user_by( 'login', $name );
+		if ( $user && user_can( $user, 'edit_posts' ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Someone opened wp-login.php or /wp-admin while the login page is hidden.
  */
 function keel_firewall_hidden_login() {
@@ -758,8 +841,13 @@ function keel_firewall_hidden_login() {
 		keel_security_log( 'login_hidden', sprintf( __( 'Opened %s (the login page is hidden)', 'keel-speed-security' ), $path ), '', array( 'path' => $path ) );
 	}
 
-	// The real login lives elsewhere, so logging in on the old address is an attack.
-	if ( '' !== $user && keel_setting( 'limit_login_enabled' ) && keel_setting( 'hidden_login_ban' ) ) {
+	if ( '' === $user ) {
+		keel_firewall_hidden_login_opened();
+		return;
+	}
+
+	// Real usernames keep the normal limit: their owner may have an old bookmark or an open tab.
+	if ( keel_setting( 'limit_login_enabled' ) && keel_setting( 'hidden_login_ban' ) && ! keel_login_known_here( $user ) && ! username_exists( $user ) && ! email_exists( $user ) ) {
 		$ip = keel_client_ip();
 		/* translators: 1: path, 2: username */
 		$why  = sprintf( __( 'for trying to log in on %1$s as "%2$s" (the login page is hidden)', 'keel-speed-security' ), $path, $user );
@@ -776,12 +864,31 @@ function keel_firewall_hidden_login() {
 // File probing.
 
 /**
+ * Whether a path is this site's own login address (or Keel's "not found" page shown instead of
+ * a hidden login page). Those have their own limit; in other folders they are probes.
+ *
+ * @param string $path Request path.
+ * @return bool
+ */
+function keel_firewall_is_login_path( $path ) {
+	$base = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
+	if ( '' !== $base && 0 === strpos( $path, $base . '/' ) ) {
+		$path = substr( $path, strlen( $base ) );
+	}
+	$folder = is_multisite() && ! is_subdomain_install() ? '(?:[a-z0-9_-]+/)?' : '';
+	return (bool) preg_match( '#^/' . $folder . '(?:wp-login\.php|wp-admin(?:/(?:index\.php|network/?)?)?|login|admin|dashboard|404)/?$#i', $path );
+}
+
+/**
  * Whether a missing path looks like a scan for sensitive files.
  *
  * @param string $path Request path.
  * @return bool
  */
 function keel_firewall_is_suspicious( $path ) {
+	if ( keel_firewall_is_login_path( $path ) ) {
+		return false;
+	}
 	$pattern = '#'
 		. '\.(php\d?|phtml|phar|asp|aspx|jsp|cgi|pl|py|env|ini|sql|sqlite|db|bak|backup|old|orig|save|swp|tmp|log|zip|tar|gz|tgz|rar|7z|yml|yaml|conf|cfg|sh|key|pem)$'
 		. '|/\.(git|env|svn|hg|aws|ssh|docker|vscode|idea|htpasswd|htaccess|ds_store)(/|$)'
@@ -838,7 +945,7 @@ function keel_firewall_probe_check() {
 	}
 }
 
-// Turned away at the gate (logged once per IP per hour, with a counter).
+// Requests from blocked addresses (logged once per IP per hour, with a counter).
 
 /**
  * @param string $ip IP.
@@ -852,15 +959,15 @@ function keel_firewall_gate_log( $ip, $reason ) {
 
 	if ( is_array( $seen ) && ! empty( $seen['id'] ) ) {
 		$seen['n']++;
-		/* translators: 1: count, 2: reason, 3: path */
-		keel_log_update( $seen['id'], array( 'message' => sprintf( __( 'Turned away %1$d requests within an hour: %2$s (last: %3$s)', 'keel-speed-security' ), $seen['n'], $reason, $path ) ) );
+		/* translators: 1: reason, 2: count, 3: path */
+		keel_log_update( $seen['id'], array( 'message' => sprintf( __( 'Already blocked (%1$s): refused %2$d requests within an hour (last: %3$s)', 'keel-speed-security' ), $reason, $seen['n'], $path ), 'extra' => array( 'path' => $seen['path'] ?? $path, 'refused' => $seen['n'], 'last' => $path ) ) );
 		set_transient( $key, $seen, max( 60, HOUR_IN_SECONDS - ( time() - (int) $seen['t'] ) ) );
 		return;
 	}
 
 	/* translators: 1: reason, 2: path */
-	$id = keel_log_add( 'security', 'blocked', sprintf( __( 'Turned away: %1$s (%2$s)', 'keel-speed-security' ), $reason, $path ), '', array( 'path' => $path ) );
-	set_transient( $key, array( 'id' => $id, 'n' => 1, 't' => time() ), HOUR_IN_SECONDS );
+	$id = keel_log_add( 'security', 'blocked', sprintf( __( 'Already blocked (%1$s): refused %2$s', 'keel-speed-security' ), $reason, $path ), '', array( 'path' => $path, 'refused' => 1 ) );
+	set_transient( $key, array( 'id' => $id, 'n' => 1, 't' => time(), 'path' => $path ), HOUR_IN_SECONDS );
 	if ( function_exists( 'keel_report_count' ) ) {
 		keel_report_count( 'blocked' );
 	}
@@ -902,7 +1009,7 @@ add_action(
 		$uri  = isset( $_SERVER['REQUEST_URI'] ) ? wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
 
-		if ( keel_setting( 'probe_all_404' ) || keel_firewall_is_suspicious( $path ) ) {
+		if ( ( keel_setting( 'probe_all_404' ) && ! keel_firewall_is_login_path( $path ) ) || keel_firewall_is_suspicious( $path ) ) {
 			keel_firewall_probe( substr( sanitize_text_field( $path ), 0, 120 ) );
 		}
 	},
@@ -963,6 +1070,9 @@ function keel_hub_bans_sync() {
 	$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE permanent = 1 AND until > %d AND reason <> 'shared' AND created >= %d ORDER BY created LIMIT 500", keel_table( 'bans' ), $now, (int) $state['sent'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	$mine = array();
 	foreach ( $rows as $row ) {
+		if ( keel_firewall_staff_address( $row->ip ) ) {
+			continue; // Your own people are never reported to your other sites.
+		}
 		$mine[] = array(
 			'ip'     => $row->ip,
 			'reason' => $row->reason,
@@ -977,6 +1087,9 @@ function keel_hub_bans_sync() {
 	if ( $bans ) {
 		$temp = $wpdb->get_results( $wpdb->prepare( "SELECT ip, reason, created FROM %i WHERE permanent = 0 AND until > %d AND reason <> 'shared' AND created >= %d ORDER BY created LIMIT 500", keel_table( 'bans' ), $now, (int) $state['sent'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		foreach ( $temp as $row ) {
+			if ( keel_firewall_staff_address( $row->ip ) ) {
+				continue;
+			}
 			$blocks[] = array( 'ip' => $row->ip, 'reason' => $row->reason, 'label' => keel_firewall_reason_label( $row->reason ), 'time' => (int) $row->created );
 		}
 	} else {
@@ -1010,9 +1123,18 @@ function keel_hub_bans_sync() {
 	$added   = 0;
 	$removed = 0;
 	$table   = keel_table( 'bans' );
+
+	// Lift shared bans of addresses your own people log in from.
+	$used = $bans ? $wpdb->get_col( $wpdb->prepare( "SELECT DISTINCT b.ip FROM %i b INNER JOIN %i l ON l.ip = b.ip WHERE b.reason = 'shared' AND b.until > %d AND l.channel = 'security' AND l.type = 'login_ok' AND l.created > %d", $table, keel_table( 'log' ), $now, $now - 30 * DAY_IN_SECONDS ) ) : array(); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	foreach ( (array) $used as $ip ) {
+		if ( keel_firewall_staff_address( $ip ) ) {
+			keel_unlock_ip( $ip );
+			$removed++;
+		}
+	}
 	foreach ( $bans ? array_slice( (array) ( $answer['add'] ?? array() ), 0, 5000 ) : array() as $ban ) {
 		$ip = (string) ( $ban['ip'] ?? '' );
-		if ( ! filter_var( $ip, FILTER_VALIDATE_IP ) || keel_ip_is_trusted( $ip ) || $ip === keel_client_ip() ) {
+		if ( ! filter_var( $ip, FILTER_VALIDATE_IP ) || keel_ip_is_trusted( $ip ) || $ip === keel_client_ip() || keel_firewall_staff_address( $ip ) ) {
 			continue;
 		}
 		$row = keel_firewall_row( $ip );

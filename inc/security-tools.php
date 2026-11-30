@@ -30,14 +30,7 @@ function keel_wp_config_write( $text ) {
 	} catch ( \Throwable $e ) {
 		return false;
 	}
-	if ( ! keel_filesystem()->put_contents( $path, $text, fileperms( $path ) & 0777 ) ) {
-		return false;
-	}
-	if ( function_exists( 'opcache_invalidate' ) ) {
-		@opcache_invalidate( $path, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-	}
-	clearstatcache( true, $path );
-	return true;
+	return keel_replace_file( $path, $text );
 }
 
 /**

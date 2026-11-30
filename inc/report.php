@@ -79,6 +79,13 @@ function keel_report_body() {
 	$lines[] = '';
 	$lines[] = __( 'FILES AND SOFTWARE', 'keel-speed-security' );
 
+	// Failed or missing backups, every week until they work again.
+	$backup_errors = function_exists( 'keel_backup_last_text' ) ? (array) get_option( 'keel_backup_error', array() ) : array();
+	foreach ( $backup_errors as $kind => $one ) {
+		/* translators: 1: kind, 2: date, 3: error, 4: last good backup */
+		$lines[] = sprintf( __( '- WARNING: %1$s backup failed (%2$s): %3$s %4$s', 'keel-speed-security' ), keel_backup_kind_label( $kind ), wp_date( 'j M Y', (int) ( $one['time'] ?? 0 ) ), $one['error'] ?? '', keel_backup_last_text( $kind ) );
+	}
+
 	if ( keel_setting( 'updates_check_enabled' ) ) {
 		$software = keel_software_summary();
 		$lines[]  = sprintf( /* translators: %s: value */ __( '- Outdated plugins/themes/WordPress: %d', 'keel-speed-security' ), $software['outdated'] );
@@ -137,7 +144,18 @@ function keel_report_send( $reset = true ) {
 	return $sent;
 }
 
-add_action( KEEL_REPORT_CRON, 'keel_report_send' );
+add_action(
+	KEEL_REPORT_CRON,
+	function () {
+		if ( ! keel_setting( 'warnings_daily' ) || keel_report_recipients() !== keel_admin_emails() ) {
+			keel_report_send();
+			return;
+		}
+		if ( keel_warn( __( 'Weekly security summary', 'keel-speed-security' ), keel_report_body(), false, 'weekly_report' ) ) {
+			update_option( KEEL_REPORT_COUNTERS, array( '_since' => time() ), false );
+		}
+	}
+);
 
 add_action(
 	'init',

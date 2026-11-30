@@ -193,3 +193,33 @@
         loop();
     }
 })();
+
+/* The scan option's info popup: opens on click or tap (and on hover and focus, in CSS). */
+(function () {
+    document.addEventListener('click', function (e) {
+        var btn = e.target.closest ? e.target.closest('[data-mw-info]') : null;
+        document.querySelectorAll('.st-mwide').forEach(function (box) {
+            var info = box.querySelector('[data-mw-info]');
+            var open = info === btn && !box.classList.contains('is-open');
+            if (box.contains(e.target) && info !== btn) {
+                return;
+            }
+            box.classList.toggle('is-open', open);
+            box.classList.toggle('is-closed', info === btn && !open);
+            info.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            document.querySelectorAll('.st-mwide').forEach(function (box) {
+                box.classList.remove('is-open');
+                box.classList.add('is-closed');
+                box.querySelector('[data-mw-info]').setAttribute('aria-expanded', 'false');
+            });
+        }
+    });
+    document.querySelectorAll('[data-mw-info]').forEach(function (btn) {
+        btn.addEventListener('mouseleave', function () { btn.parentNode.classList.remove('is-closed'); });
+        btn.addEventListener('blur', function () { btn.parentNode.classList.remove('is-closed'); });
+    });
+})();

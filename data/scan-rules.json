@@ -1,0 +1,347 @@
+{
+ "about": "Detection patterns of the Keel file scan (regular expressions, in plain text). They describe dangerous code so it can be found on a site; nothing in this file is ever run.",
+ "rules": {
+  "eicar": {
+   "kinds": [
+    "php",
+    "js",
+    "html",
+    "htaccess",
+    "ini",
+    "db"
+   ],
+   "pattern": "/X5O!P%@AP\\[4\\\\PZX54\\(P\\^\\)7CC\\)7\\}\\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\\$H\\+H\\*/",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "php_eval_decode": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\b(?:eval|assert)\\s*\\(\\s*@?\\s*(?:base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|rawurldecode|convert_uudecode|hex2bin)\\s*\\(/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_exec_input": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\b(?:eval|assert|system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\\s*\\(\\s*@?\\s*(?:stripslashes\\s*\\(\\s*|trim\\s*\\(\\s*|base64_decode\\s*\\(\\s*)?\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_input_call": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b\\s*\\[[^\\]]{1,60}\\]\\s*\\(\\s*@?\\s*\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_create_func": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/create_function\\s*\\([^;]{0,300}\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_secret_switch": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/if\\s*\\(\\s*(?:!\\s*empty|isset)\\s*\\(\\s*\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b\\s*\\[[^\\]]{1,60}\\]\\s*\\)[^{;]{0,120}\\)\\s*\\{?\\s*(?:@?eval|@?assert|@?system|wp_set_auth_cookie|wp_set_current_user)\\s*\\(/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_shell": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:FilesMan|WSOsetcookie|b374k|r57shell|c99shell|c99_buff_prepare|IndoXploit|AnonymousFox|alfa_?shell|Mini Shell|uname -a.{0,60}safe_mode|\\$default_action\\s*=\\s*['\"]FilesMan)/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_wpvcd": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:wp-vcd|class\\.wp\\.php|\\$tmpcontent\\s*=\\s*@?file_get_contents\\s*\\(\\s*['\"]https?:)/i",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_remote_include": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:^|[;{}]|<\\?php|\\?>)\\s*@?\\s*(?:include|require)(?:_once)?\\s*\\(?\\s*['\"](?:https?|ftp):\\/\\//im",
+   "severity": "critical",
+   "confidence": "high"
+  },
+  "php_include_odd": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\b(?:include|require)(?:_once)?\\s*\\(?\\s*(?:['\"]|\\$\\w+\\s*\\.\\s*['\"])[^'\";]{0,200}\\.(?:ico|png|jpe?g|gif|txt|css|svg|bmp)['\"]\\s*\\)?\\s*;/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "php_remote_write": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:file_put_contents|fwrite)\\s*\\([^;]{0,300}(?:file_get_contents|curl_exec|wp_remote_retrieve_body)\\s*\\(\\s*['\"]https?:/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "php_hidden_func": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\$\\w+\\s*=\\s*['\"](?:base64_decode|gzinflate|str_rot13|assert|eval|create_function|shell_exec|passthru)['\"]\\s*;/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "php_chr_chain": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:chr\\s*\\(\\s*\\d{1,3}\\s*\\)\\s*\\.\\s*){8,}/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "php_hex_words": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:\\\\x[0-9a-f]{2}){8,}/i",
+   "severity": "medium",
+   "confidence": "low"
+  },
+  "php_preg_e": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/preg_replace\\s*\\(\\s*['\"]([^\\w\\s\\\\])[^'\"]{0,200}\\1[a-df-z]*e[a-z]*['\"]\\s*,/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "php_goto_maze": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\bgoto\\s+[A-Za-z_]\\w*\\s*;/",
+   "severity": "high",
+   "confidence": "medium",
+   "min": 40
+  },
+  "php_long_blob": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/['\"][A-Za-z0-9+\\/=]{2000,}['\"]/",
+   "severity": "medium",
+   "confidence": "low",
+   "also": "/\\b(?:base64_decode|gzinflate|gzuncompress|str_rot13|eval)\\s*\\(/i"
+  },
+  "php_eval_var": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/\\beval\\s*\\(\\s*\\$[A-Za-z_]\\w*(?:\\s*\\[[^\\]]+\\])?\\s*\\)/",
+   "severity": "medium",
+   "confidence": "low"
+  },
+  "php_hide_user": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/pre_user_query[^;]{0,400}(?:user_login|ID)\\s*(?:!=|<>|NOT\\s+IN)/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "php_make_admin": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/(?:wp_create_user|wp_insert_user)\\s*\\([^;]{0,400}['\"]administrator['\"]/i",
+   "severity": "medium",
+   "confidence": "low",
+   "also": "/\\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\\b/"
+  },
+  "php_uploader": {
+   "kinds": [
+    "php"
+   ],
+   "pattern": "/move_uploaded_file\\s*\\(\\s*\\$_FILES/i",
+   "severity": "low",
+   "confidence": "low"
+  },
+  "js_eval_decode": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/\\beval\\s*\\(\\s*(?:atob|unescape|decodeURIComponent|String\\.fromCharCode)\\s*\\(/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "js_write_decode": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/document\\.write\\s*\\(\\s*(?:unescape|atob|String\\.fromCharCode)\\s*\\(/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "js_charcodes": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/String\\.fromCharCode\\s*\\(\\s*(?:\\d{2,3}\\s*,\\s*){40,}/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "js_hidden_iframe": {
+   "kinds": [
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/<iframe[^>]{0,400}(?:\\bwidth\\s*=\\s*[\"']?[01][\"'\\s>]|\\bheight\\s*=\\s*[\"']?[01][\"'\\s>]|visibility\\s*:\\s*hidden|display\\s*:\\s*none)/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "js_search_redirect": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/document\\.referrer[^\\n]{0,300}(?:google|bing|yahoo|duckduckgo|facebook)|(?:google|bing|yahoo)[^\\n]{0,300}document\\.referrer/i",
+   "severity": "high",
+   "confidence": "medium",
+   "also": "/(?:window|document|top|self)\\.location(?:\\.href)?\\s*=|location\\.replace\\s*\\(/i"
+  },
+  "js_skimmer": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/(?:cc_?number|card_?number|cardnumber|ccnum|cc-number|billing_card|card_?cvc|cvv2?\\b|exp(?:iry|iration)_?date)/i",
+   "severity": "high",
+   "confidence": "medium",
+   "also": "/(?:new\\s+WebSocket\\s*\\(|navigator\\.sendBeacon\\s*\\(|new\\s+Image\\s*\\(\\s*\\)\\s*\\.src\\s*=|\\batob\\s*\\(\\s*['\"][A-Za-z0-9+\\/=]{24,})/i"
+  },
+  "js_miner": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/(?:coinhive|CoinHive\\.Anonymous|coin-hive\\.com|cryptonight|minero\\.cc|webminepool|crypto-loot|jsecoin)/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "js_scrambled": {
+   "kinds": [
+    "js",
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/var\\s+_0x[a-f0-9]{4,6}\\s*=\\s*\\[/i",
+   "severity": "medium",
+   "confidence": "low"
+  },
+  "spam_hidden_links": {
+   "kinds": [
+    "php",
+    "html",
+    "db"
+   ],
+   "pattern": "/style\\s*=\\s*[\"'][^\"']{0,200}(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden|(?:left|top)\\s*:\\s*-\\d{3,}px|font-size\\s*:\\s*0(?:px)?\\s*[;\"'])[^\"']{0,200}[\"'][^>]{0,200}>\\s*(?:<[^>]{0,200}>\\s*){0,3}<a\\s[^>]{0,300}href\\s*=\\s*[\"']https?:/i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "spam_words": {
+   "kinds": [
+    "html",
+    "db"
+   ],
+   "pattern": "/\\b(?:viagra|cialis|levitra|tadalafil|sildenafil|payday\\s+loans?|online\\s+casino|casino\\s+online|slot\\s+gacor|judi\\s+online|replica\\s+(?:watches|handbags)|cheap\\s+(?:jerseys|oakleys?))\\b/i",
+   "severity": "medium",
+   "confidence": "medium",
+   "min": 3
+  },
+  "ht_prepend": {
+   "kinds": [
+    "htaccess"
+   ],
+   "pattern": "/php_value\\s+auto_(?:prepend|append)_file/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "ht_image_php": {
+   "kinds": [
+    "htaccess"
+   ],
+   "pattern": "/(?:AddHandler|AddType|SetHandler)[^\\n]*(?:x-httpd-php|application\\/x-httpd|php\\d?-script)[^\\n]*\\.(?:jpe?g|png|gif|ico|txt|css|svg)\\b/i",
+   "severity": "high",
+   "confidence": "high"
+  },
+  "ht_redirect": {
+   "kinds": [
+    "htaccess"
+   ],
+   "pattern": "/RewriteCond\\s+%\\{HTTP_(?:REFERER|USER_AGENT)\\}[^\\n]*(?:google|bing|yahoo|android|iphone|mobile)[^\\n]*\\n(?:\\s*RewriteCond[^\\n]*\\n){0,6}\\s*RewriteRule[^\\n]*https?:\\/\\//i",
+   "severity": "high",
+   "confidence": "medium"
+  },
+  "ht_error_remote": {
+   "kinds": [
+    "htaccess"
+   ],
+   "pattern": "/ErrorDocument\\s+\\d{3}\\s+https?:\\/\\//i",
+   "severity": "medium",
+   "confidence": "medium"
+  },
+  "ini_prepend": {
+   "kinds": [
+    "ini"
+   ],
+   "pattern": "/auto_(?:prepend|append)_file\\s*=\\s*\\S+/i",
+   "severity": "high",
+   "confidence": "high"
+  }
+ },
+ "media_code": "/\\b(?:eval|assert|base64_decode|gzinflate|gzuncompress|str_rot13|system|exec|passthru|shell_exec|popen|proc_open|file_put_contents|fwrite|move_uploaded_file|create_function|include|require)\\b|\\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\\b/i",
+ "task_args": "/(?:\\beval\\b|base64_decode|gzinflate|<\\?php|assert\\s*\\(|https?:\\/\\/[^\"\\s]+\\.(?:php|txt)\\b)/i",
+ "task_hook": "/(?:eval|base64|shell|backdoor)/i",
+ "database_words": [
+  "<script",
+  "<iframe",
+  "eval(",
+  "fromCharCode",
+  "atob(",
+  "display:none",
+  "display: none",
+  "left:-",
+  "viagra",
+  "cialis",
+  "casino",
+  "coinhive"
+ ]
+}

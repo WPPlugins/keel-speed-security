@@ -348,7 +348,7 @@ function keel_set_wp_cache_constant( $on ) {
 		$config = str_replace( KEEL_PC_CONFIG_LINE . "\n", '', $config );
 	}
 
-	return (bool) keel_filesystem()->put_contents( $file, $config, 0644 );
+	return keel_replace_file( $file, $config );
 }
 
 /**

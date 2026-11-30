@@ -44,11 +44,8 @@ function keel_watchdog_shutdown() {
 			keel_telemetry_alert( 'php_fatal', 'warning', $part ? sprintf( __( 'PHP error in %s', 'keel-speed-security' ), $part ) : __( 'PHP error', 'keel-speed-security' ), array( 'file' => $where, 'message' => $message, 'url' => $url ) );
 		}
 
-		$to = function_exists( 'keel_admin_emails' ) ? keel_admin_emails() : array( get_option( 'admin_email' ) );
-		wp_mail(
-			$to,
-			/* translators: %s: site name */
-			sprintf( __( '[%s] A page crashed with a PHP error', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
+		keel_warn(
+			__( 'A page crashed with a PHP error', 'keel-speed-security' ),
 			sprintf(
 				"%s\n\n%s\n%s: %s\n%s: %s\n\n%s",
 				__( 'A visitor or a background task hit a fatal PHP error. The page did not load for them.', 'keel-speed-security' ),
@@ -57,8 +54,10 @@ function keel_watchdog_shutdown() {
 				$where,
 				__( 'Address', 'keel-speed-security' ),
 				$url,
-				$part ? sprintf( /* translators: %s: plugin or theme */ __( 'It comes from %s. Updating it, or switching it off, usually fixes this. The same error is reported at most once an hour.', 'keel-speed-security' ), $part ) : __( 'The same error is reported at most once an hour.', 'keel-speed-security' )
-			)
+				$part ? sprintf( /* translators: %s: plugin or theme */ __( 'It comes from %s. Updating it, or switching it off, usually fixes this.', 'keel-speed-security' ), $part ) : ''
+			),
+			false,
+			'php_fatal'
 		);
 	} catch ( \Throwable $e ) {
 		return; // Never make a crash worse.

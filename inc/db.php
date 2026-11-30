@@ -132,7 +132,8 @@ function keel_log_add( $channel, $type, $message, $username = '', $extra = array
 			'channel'  => sanitize_key( $channel ),
 			'type'     => substr( sanitize_key( $type ), 0, 40 ),
 			'created'  => time(),
-			'ip'       => function_exists( 'keel_client_ip' ) ? keel_client_ip() : '',
+			// Scheduled tasks and WP-CLI are the site itself, not a visitor.
+			'ip'       => function_exists( 'keel_client_ip' ) && ! wp_doing_cron() && ! ( defined( 'WP_CLI' ) && WP_CLI ) ? keel_client_ip() : '',
 			'username' => substr( sanitize_user( (string) $username ), 0, 60 ),
 			'message'  => wp_strip_all_tags( (string) $message ),
 			'extra'    => $extra ? wp_json_encode( $extra ) : null,
@@ -184,7 +185,136 @@ function keel_log_get( $id ) {
 function keel_log_query( $channel, $args = array() ) {
 	global $wpdb;
 
-	$args = wp_parse_args( $args, array( 'search' => '', 'type' => '', 'types' => array(), 'not_types' => array(), 'since' => 0, 'page' => 1, 'per_page' => 50 ) );
+	$args  = wp_parse_args( $args, array( 'page' => 1, 'per_page' => 50, 'refused_last' => false ) );
+	$order = $args['refused_last'] ? "CASE WHEN type = 'blocked' THEN 1 ELSE 0 END, id DESC" : 'id DESC';
+
+	list( $sql, $params ) = keel_log_where( $channel, $args );
+
+	$table = keel_table( 'log' );
+	$limit = max( 1, (int) $args['per_page'] );
+	$skip  = ( max( 1, (int) $args['page'] ) - 1 ) * $limit;
+
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is built in keel_log_where() from fixed conditions with one placeholder per value in $params.
+	$total = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE {$sql}", array_merge( array( $table ), $params ) ) );
+	$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE {$sql} ORDER BY {$order} LIMIT %d OFFSET %d", array_merge( array( $table ), array_merge( $params, array( $limit, $skip ) ) ) ) );
+	// phpcs:enable
+
+	foreach ( $rows as $row ) {
+		$row->extra = $row->extra ? (array) json_decode( $row->extra, true ) : array();
+	}
+
+	return array( 'rows' => $rows, 'total' => $total );
+}
+
+/**
+ * The security log with one row per address: the last thing it did, and how much more there is.
+ * Entries about the site itself (errors, backups, malware...) stay separate.
+ *
+ * @param array $args As for keel_log_query().
+ * @return array { rows (with group_n, refused, refused_at), total }.
+ */
+function keel_log_by_address( $args ) {
+	global $wpdb;
+
+	$args  = wp_parse_args( $args, array( 'page' => 1, 'per_page' => 50, 'since' => 0 ) );
+	$alone = array( 'php_fatal', 'backup', 'backup_failed', 'password_forced', 'integrity', 'scan_alert', 'malware_found', 'malware_cleaned', 'hub_refused', 'hub_bans', 'new_admin', 'admin_outside', 'host_admin', 'host_admin_login', 'session_hijack', 'account_attacked', 'tool' );
+	$in    = implode( ',', array_fill( 0, count( $alone ), '%s' ) );
+
+	list( $sql, $params ) = keel_log_where( 'security', $args );
+
+	$table = keel_table( 'log' );
+	$limit = max( 1, (int) $args['per_page'] );
+	$skip  = ( max( 1, (int) $args['page'] ) - 1 ) * $limit;
+	$group = "GROUP BY ip, CASE WHEN ip = '' OR type IN ({$in}) THEN id ELSE 0 END";
+
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Fixed conditions with one placeholder per value.
+	$total  = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM (SELECT MAX(id) AS top FROM %i WHERE {$sql} {$group}) AS found", array_merge( array( $table ), $params, $alone ) ) );
+	$groups = $wpdb->get_results( $wpdb->prepare( "SELECT MAX(id) AS top, MAX(CASE WHEN type <> 'blocked' THEN id ELSE 0 END) AS did, COUNT(*) AS n FROM %i WHERE {$sql} {$group} ORDER BY top DESC LIMIT %d OFFSET %d", array_merge( array( $table ), $params, $alone, array( $limit, $skip ) ) ) );
+	if ( ! $groups ) {
+		return array( 'rows' => array(), 'total' => $total );
+	}
+
+	$ids = array_map( function ( $g ) { return (int) $g->did ? (int) $g->did : (int) $g->top; }, $groups );
+	$in  = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+	$all = array();
+	foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE id IN ({$in})", array_merge( array( $table ), $ids ) ) ) as $row ) {
+		$row->extra           = $row->extra ? (array) json_decode( $row->extra, true ) : array();
+		$all[ (int) $row->id ] = $row;
+	}
+
+	$refused = array();
+	$ips     = array_values( array_unique( array_filter( wp_list_pluck( $all, 'ip' ) ) ) );
+	if ( $ips ) {
+		$in = implode( ',', array_fill( 0, count( $ips ), '%s' ) );
+		foreach ( $wpdb->get_results( $wpdb->prepare( "SELECT ip, created, type, message, extra FROM %i WHERE channel = 'security' AND type = 'blocked' AND created >= %d AND ip IN ({$in}) ORDER BY id DESC LIMIT 20000", array_merge( array( $table, (int) $args['since'] ), $ips ) ) ) as $row ) {
+			$row->extra = $row->extra ? (array) json_decode( $row->extra, true ) : array();
+			$refused[ $row->ip ]['n']  = ( $refused[ $row->ip ]['n'] ?? 0 ) + keel_log_refused( $row );
+			$refused[ $row->ip ]['at'] = max( $refused[ $row->ip ]['at'] ?? 0, (int) $row->created );
+		}
+	}
+	// phpcs:enable
+
+	$rows = array();
+	foreach ( $groups as $i => $g ) {
+		$row = $all[ $ids[ $i ] ] ?? null;
+		if ( ! $row ) {
+			continue;
+		}
+		$single          = '' === $row->ip || in_array( $row->type, $alone, true );
+		$row->group_n    = $single ? 1 : (int) $g->n;
+		$row->refused    = $single ? 0 : (int) ( $refused[ $row->ip ]['n'] ?? 0 );
+		$row->refused_at = (int) ( $refused[ $row->ip ]['at'] ?? 0 );
+		$rows[]          = $row;
+	}
+	return array( 'rows' => $rows, 'total' => $total );
+}
+
+/**
+ * How many requests a "refused" entry stands for.
+ *
+ * @param object $row Entry.
+ * @return int
+ */
+function keel_log_refused( $row ) {
+	if ( 'blocked' !== $row->type ) {
+		return 0;
+	}
+	if ( isset( $row->extra['refused'] ) ) {
+		return max( 1, (int) $row->extra['refused'] );
+	}
+	// Older entries only have it in their text: "Turned away 12 requests within an hour: ...".
+	return preg_match( '/^[^:\d]{1,80}(\d+)\s/u', $row->message, $m ) ? max( 1, (int) $m[1] ) : 1;
+}
+
+/**
+ * The text of an entry. Older "Turned away" entries read as if it took that many tries to be blocked.
+ *
+ * @param object $row Entry.
+ * @return string
+ */
+function keel_log_text( $row ) {
+	if ( 'blocked' === $row->type && preg_match( '/^Turned away (\d+) requests within an hour: (.*) \(last: (.*)\)$/', $row->message, $m ) ) {
+		/* translators: 1: reason, 2: count, 3: path */
+		return sprintf( __( 'Already blocked (%1$s): refused %2$d requests within an hour (last: %3$s)', 'keel-speed-security' ), $m[2], (int) $m[1], $m[3] );
+	}
+	if ( 'blocked' === $row->type && preg_match( '/^Turned away: (.*) \((\/[^)]*)\)$/', $row->message, $m ) ) {
+		/* translators: 1: reason, 2: path */
+		return sprintf( __( 'Already blocked (%1$s): refused %2$s', 'keel-speed-security' ), $m[1], $m[2] );
+	}
+	return (string) $row->message;
+}
+
+/**
+ * Conditions for a log search.
+ *
+ * @param string $channel Channel.
+ * @param array  $args { search, type, types, not_types, since, ip }.
+ * @return array { SQL with one placeholder per value, values }.
+ */
+function keel_log_where( $channel, $args ) {
+	global $wpdb;
+
+	$args = wp_parse_args( $args, array( 'search' => '', 'type' => '', 'types' => array(), 'not_types' => array(), 'since' => 0, 'ip' => '' ) );
 
 	$where  = array( 'channel = %s' );
 	$params = array( $channel );
@@ -211,21 +341,12 @@ function keel_log_query( $channel, $args = array() ) {
 		$params   = array_merge( $params, array( $like, $like, $like, $like ) );
 	}
 
-	$table = keel_table( 'log' );
-	$sql   = implode( ' AND ', $where );
-	$limit = max( 1, (int) $args['per_page'] );
-	$skip  = ( max( 1, (int) $args['page'] ) - 1 ) * $limit;
-
-	// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is built above from fixed conditions with one placeholder per value in $params.
-	$total = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM %i WHERE {$sql}", array_merge( array( $table ), $params ) ) );
-	$rows  = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM %i WHERE {$sql} ORDER BY id DESC LIMIT %d OFFSET %d", array_merge( array( $table ), array_merge( $params, array( $limit, $skip ) ) ) ) );
-	// phpcs:enable
-
-	foreach ( $rows as $row ) {
-		$row->extra = $row->extra ? (array) json_decode( $row->extra, true ) : array();
+	if ( '' !== $args['ip'] ) {
+		$where[]  = 'ip = %s';
+		$params[] = $args['ip'];
 	}
 
-	return array( 'rows' => $rows, 'total' => $total );
+	return array( implode( ' AND ', $where ), $params );
 }
 
 /**
@@ -402,8 +523,9 @@ function keel_admin_log_label( $channel, $type ) {
 			'login_hidden' => array( 'warn', __( 'Hidden login', 'keel-speed-security' ) ),
 			'lockout'      => array( 'error', __( 'Blocked', 'keel-speed-security' ) ),
 			'probe'        => array( 'warn', __( 'File probe', 'keel-speed-security' ) ),
-			'blocked'      => array( 'error', __( 'Turned away', 'keel-speed-security' ) ),
+			'blocked'      => array( 'error', __( 'Refused', 'keel-speed-security' ) ),
 			'2fa_failed'   => array( 'warn', __( '2FA failed', 'keel-speed-security' ) ),
+			'2fa_mistake'  => array( 'info', __( '2FA code not accepted', 'keel-speed-security' ) ),
 			'2fa_enabled'  => array( 'ok', __( '2FA app on', 'keel-speed-security' ) ),
 			'2fa_disabled' => array( 'warn', __( '2FA app off', 'keel-speed-security' ) ),
 			'new_device'   => array( 'info', __( 'New device', 'keel-speed-security' ) ),
@@ -421,6 +543,9 @@ function keel_admin_log_label( $channel, $type ) {
 			'magic_login'  => array( 'ok', __( 'Login with a link', 'keel-speed-security' ) ),
 			'untrusted_login' => array( 'warn', __( 'New device', 'keel-speed-security' ) ),
 			'device_trusted' => array( 'ok', __( 'Device trusted', 'keel-speed-security' ) ),
+			'host_admin' => array( 'warn', __( 'Hosting account', 'keel-speed-security' ) ),
+			'host_admin_login' => array( 'error', __( 'Password used for a hosting account', 'keel-speed-security' ) ),
+			'session_refused' => array( 'warn', __( 'Session refused', 'keel-speed-security' ) ),
 			'session_hijack' => array( 'error', __( 'Stolen session', 'keel-speed-security' ) ),
 			'password_expired' => array( 'info', __( 'Password too old', 'keel-speed-security' ) ),
 			'scan_alert'   => array( 'error', __( 'Threat scan', 'keel-speed-security' ) ),

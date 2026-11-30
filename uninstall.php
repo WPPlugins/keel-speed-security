@@ -103,7 +103,7 @@ if ( is_multisite() ) {
 		keel_uninstall_site();
 		restore_current_blog();
 	}
-	foreach ( array( 'multipurpose_settings', 'keel_disabled_sections', 'keel_integrity_result', 'keel_integrity_versions', 'keel_recent_updates', 'keel_wpscan_cache', 'keel_wpscan_error', 'keel_blocklists_meta', 'keel_geo_meta', 'keel_active_bans' ) as $keel_option ) {
+	foreach ( array( 'multipurpose_settings', 'keel_disabled_sections', 'keel_integrity_result', 'keel_integrity_versions', 'keel_recent_updates', 'keel_wpscan_cache', 'keel_wpscan_error', 'keel_blocklists_meta', 'keel_geo_meta', 'keel_active_bans', 'keel_device_old_keys', 'keel_digest' ) as $keel_option ) {
 		delete_site_option( $keel_option );
 	}
 	$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->base_prefix . 'keel_bans' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange

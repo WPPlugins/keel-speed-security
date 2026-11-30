@@ -188,6 +188,9 @@ add_action(
 					'shareSending'  => __( 'Sending...', 'keel-speed-security' ),
 					'loading'       => __( 'Loading...', 'keel-speed-security' ),
 					'close'         => __( 'Close', 'keel-speed-security' ),
+					'dupTitle'      => __( 'Pages with the same title', 'keel-speed-security' ),
+					'dupDesc'       => __( 'Pages with the same description', 'keel-speed-security' ),
+					'showMore'      => __( 'Show more', 'keel-speed-security' ),
 					'newTab'        => __( 'Open in a new tab', 'keel-speed-security' ),
 					'emptyFolder'   => __( 'Nothing here', 'keel-speed-security' ),
 					'loadFailed'    => __( 'Could not load the folder.', 'keel-speed-security' ),
@@ -371,6 +374,19 @@ function keel_admin_tools() {
 			keel_user_unlock( $id );
 			return 'user_unlocked';
 		} ),
+		// Security health: switch on one setting. Only these two, and only on.
+		'keel_health_on'          => array( 'hardening', 'health', function ( $post ) {
+			$key = isset( $post['key'] ) ? sanitize_key( $post['key'] ) : '';
+			if ( ! in_array( $key, array( 'disable_file_edit', 'limit_login_enabled' ), true ) || ( keel_is_network_key( $key ) && ! current_user_can( 'manage_network_options' ) ) ) {
+				wp_die( esc_html__( 'Not allowed.', 'keel-speed-security' ), 403 );
+			}
+			keel_setting_update( $key, 1 );
+			return 'health_on';
+		} ),
+		'keel_health_names'       => array( 'hardening', 'health', function ( $post ) {
+			list( $saved, $error ) = keel_health_save_names( isset( $post['names'] ) && is_array( $post['names'] ) ? $post['names'] : array() );
+			return $error ? array( 'tool_failed', array( 'msg' => rawurlencode( $error ) ) ) : array( 'health_names', array( 'n' => $saved ) );
+		} ),
 		'keel_tool_user_id'       => array( 'hardening', 'tools', function ( $post ) {
 			$result = keel_tool_change_user_id();
 			return is_wp_error( $result ) ? array( 'tool_failed', array( 'msg' => rawurlencode( $result->get_error_message() ) ) ) : array( 'tool_user_id', array( 'n' => $result ) );
@@ -531,6 +547,8 @@ function keel_admin_notices() {
 		'simple_on'        => array( 'ok', __( '%m is on. It sets itself up automatically.', 'keel-speed-security' ) ),
 		'simple_saved'     => array( 'ok', __( '%m: settings saved.', 'keel-speed-security' ) ),
 		'scan_done'        => array( 'ok', __( 'Scan finished.', 'keel-speed-security' ) ),
+		'health_on'        => array( 'ok', __( 'Done. This is fixed now.', 'keel-speed-security' ) ),
+		'health_names'     => array( 'ok', /* translators: %s: count */ __( '%s public name(s) changed. Login names stay the same.', 'keel-speed-security' ) ),
 		'user_unlocked'    => array( 'ok', __( 'Account unlocked.', 'keel-speed-security' ) ),
 		'tool_failed'      => array( 'bad', '%m' ),
 		'tool_user_id'     => array( 'ok', /* translators: %s: value */ __( 'User ID 1 now has the ID %s. A database backup was made first.', 'keel-speed-security' ) ),
@@ -673,17 +691,45 @@ function keel_admin_tool_button( $action, $label, $style = '', $icon = '', $fiel
  * @param array[] $checks Checks.
  */
 function keel_admin_checks( $checks ) {
-	echo '<ul class="st-checks">';
+	$todo = array_values( array_filter( $checks, function ( $check ) { return ! $check['ok']; } ) );
+	$done = array_values( array_filter( $checks, function ( $check ) { return (bool) $check['ok']; } ) );
+	// Required fixes before optional ones.
+	usort( $todo, function ( $a, $b ) { return (int) ! empty( $a['warn'] ) <=> (int) ! empty( $b['warn'] ); } );
+	if ( $todo ) {
+		/* translators: %d: count */
+		echo $done ? '<h4 class="st-checks__title">' . esc_html( sprintf( __( 'To improve (%d)', 'keel-speed-security' ), count( $todo ) ) ) . '</h4>' : '';
+		keel_admin_check_list( $todo, 'st-checks st-checks--todo' );
+	}
+	if ( $done ) {
+		/* translators: %d: count */
+		echo $todo ? '<h4 class="st-checks__title">' . esc_html( sprintf( __( 'In place (%d)', 'keel-speed-security' ), count( $done ) ) ) . '</h4>' : '';
+		keel_admin_check_list( $done, 'st-checks st-checks--done' );
+	}
+}
+
+/**
+ * One list of checks.
+ *
+ * @param array  $checks Checks.
+ * @param string $class CSS classes.
+ */
+function keel_admin_check_list( $checks, $class ) {
+	echo '<ul class="' . esc_attr( $class ) . '">';
 	foreach ( $checks as $check ) {
 		$state = $check['ok'] ? 'ok' : ( ! empty( $check['warn'] ) ? 'warn' : 'bad' );
 		echo '<li class="st-check st-check--' . esc_attr( $state ) . '">';
 		echo wp_kses( '<span class="st-check__icon" aria-hidden="true">' . keel_icon( 'ok' === $state ? 'check-circle' : 'alert', 17 ) . '</span>', keel_allowed_html() );
-		echo '<span class="st-check__body"><strong>' . esc_html( $check['label'] ) . '</strong>';
+		echo '<span class="st-check__body"><strong>' . esc_html( ! $check['ok'] && isset( $check['todo'] ) ? $check['todo'] : $check['label'] ) . '</strong>';
 		if ( ! $check['ok'] && ! empty( $check['help'] ) ) {
 			echo '<span class="st-check__help">' . esc_html( $check['help'] ) . '</span>';
 		}
 		echo '</span>';
-		if ( ! $check['ok'] && ! empty( $check['link'] ) ) {
+		$can_turn_on = ! empty( $check['on'] ) && ( ! keel_is_network_key( $check['on'] ) || current_user_can( 'manage_network_options' ) );
+		if ( ! $check['ok'] && ! empty( $check['popup'] ) ) {
+			echo wp_kses( '<button type="button" class="st-check__link" aria-haspopup="dialog" data-mp-dialog="' . esc_attr( $check['popup'] ) . '">' . esc_html__( 'Fix', 'keel-speed-security' ) . keel_icon( 'chevron', 14 ) . '</button>', keel_allowed_html() );
+		} elseif ( ! $check['ok'] && $can_turn_on ) {
+			keel_admin_tool_button( 'keel_health_on', $check['button'] ?? __( 'Turn on', 'keel-speed-security' ), 'small primary', 'check-circle', array( 'key' => $check['on'], '_st_return' => keel_admin_url( 'hardening', 'health' ) ) );
+		} elseif ( ! $check['ok'] && ! empty( $check['link'] ) ) {
 			echo wp_kses( '<a class="st-check__link" href="' . esc_url( $check['link'] ) . '">' . esc_html__( 'Fix', 'keel-speed-security' ) . keel_icon( 'chevron', 14 ) . '</a>', keel_allowed_html() );
 		}
 		echo '</li>';
@@ -862,8 +908,12 @@ function keel_admin_section_status( $category, $section ) {
 		case 'speed/background':
 			return array( 'info', sprintf( /* translators: %d: count */ __( '%d revisions kept', 'keel-speed-security' ), (int) keel_setting( 'revisions_limit' ) ) );
 		case 'tools/email':
+			$mail = keel_mail_state();
+			if ( 'bad' === $mail[0] ) {
+				return array( 'bad', $mail[2] );
+			}
 			if ( ! keel_setting( 'smtp_enabled' ) ) {
-				return array( 'warn', __( 'Basic PHP mail', 'keel-speed-security' ) );
+				return array( $mail[0], $mail[1] );
 			}
 		case 'tools/redirects':
 			$redirects = count( keel_redirects() );
@@ -1414,12 +1464,14 @@ function keel_panel_seo_status() {
 		array(
 			array(
 				'label' => __( 'Search engines are allowed to index the site', 'keel-speed-security' ),
+				'todo'  => __( 'Search engines are asked not to show this site', 'keel-speed-security' ),
 				'ok'    => (bool) get_option( 'blog_public' ),
 				'help'  => __( 'Settings > Reading: untick "Discourage search engines" when the site goes live.', 'keel-speed-security' ),
 				'link'  => admin_url( 'options-reading.php' ),
 			),
 			array(
 				'label' => __( 'Readable page addresses (permalinks) are on', 'keel-speed-security' ),
+				'todo'  => __( 'Readable page addresses (permalinks) are off', 'keel-speed-security' ),
 				'ok'    => (bool) get_option( 'permalink_structure' ),
 				'help'  => __( 'Settings > Permalinks: choose "Post name". The sitemap needs it.', 'keel-speed-security' ),
 				'link'  => admin_url( 'options-permalink.php' ),
@@ -1431,12 +1483,14 @@ function keel_panel_seo_status() {
 			),
 			array(
 				'label' => __( 'Default title and description are filled in', 'keel-speed-security' ),
+				'todo'  => __( 'The default title or description is missing', 'keel-speed-security' ),
 				'ok'    => keel_option( 'default_title' ) && keel_option( 'default_description' ),
 				'help'  => __( 'SEO > Site identity. Used for the homepage and any page without its own.', 'keel-speed-security' ),
 				'link'  => $options,
 			),
 			array(
 				'label' => __( 'A default share image is set', 'keel-speed-security' ),
+				'todo'  => __( 'There is no default share image', 'keel-speed-security' ),
 				'ok'    => (bool) keel_option( 'default_image' ),
 				'help'  => __( 'SEO > Site identity, 1200x630 pixels. Shown when a page is shared without its own image.', 'keel-speed-security' ),
 				'warn'  => true,
@@ -1444,6 +1498,7 @@ function keel_panel_seo_status() {
 			),
 			array(
 				'label' => __( 'A logo is set (used in Google\'s knowledge panel data)', 'keel-speed-security' ),
+				'todo'  => __( 'There is no logo (Google can show it with your site)', 'keel-speed-security' ),
 				'ok'    => (bool) keel_option( 'logo' ),
 				'help'  => __( 'SEO > Site identity.', 'keel-speed-security' ),
 				'warn'  => true,
@@ -1745,10 +1800,183 @@ function keel_panel_visitor_ip() {
 // Hardening.
 
 function keel_panel_health() {
-	keel_admin_card_open( __( 'Checklist', 'keel-speed-security' ), 'check-circle', __( 'Each item that is not in place has a "Fix" link.', 'keel-speed-security' ) );
-	keel_admin_checks( keel_security_checks() );
+	$checks = keel_security_checks();
+	$passed = count( array_filter( wp_list_pluck( $checks, 'ok' ) ) );
+	/* translators: 1: passed, 2: total */
+	keel_admin_card_open( __( 'Checklist', 'keel-speed-security' ), 'check-circle', sprintf( __( '%1$d of %2$d basics in place', 'keel-speed-security' ), $passed, count( $checks ) ) );
+	keel_admin_checks( $checks );
 	keel_admin_card_close();
+
+	$popups = array(
+		'keel-fix-names' => 'keel_health_popup_names',
+		'keel-fix-admin' => 'keel_health_popup_admin',
+	);
+	foreach ( $checks as $check ) {
+		if ( ! $check['ok'] && isset( $check['popup'], $popups[ $check['popup'] ] ) ) {
+			call_user_func( $popups[ $check['popup'] ], $check['popup'] );
+		}
+	}
 }
+
+/**
+ * Top of a "Fix" popup.
+ *
+ * @param string $id Popup ID.
+ * @param string $icon Icon.
+ * @param string $title Title.
+ * @param string $text Text.
+ */
+function keel_health_popup_open( $id, $icon, $title, $text ) {
+	?>
+	<dialog class="st-adjust" id="<?php echo esc_attr( $id ); ?>" aria-labelledby="<?php echo esc_attr( $id . '-title' ); ?>">
+		<div class="st-adjust__form">
+			<header class="st-adjust__head">
+				<span class="st-adjust__icon"><?php echo wp_kses( keel_icon( $icon, 24 ), keel_allowed_html() ); ?></span>
+				<div>
+					<h2 id="<?php echo esc_attr( $id . '-title' ); ?>"><?php echo esc_html( $title ); ?></h2>
+					<p><?php echo esc_html( $text ); ?></p>
+				</div>
+				<button type="button" class="st-modal__close" data-mp-dialog-close aria-label="<?php esc_attr_e( 'Close', 'keel-speed-security' ); ?>">&times;</button>
+			</header>
+	<?php
+}
+
+/**
+ * A public name to suggest for an account: first and last name, or the nickname, or the site's team.
+ *
+ * @param WP_User $user User.
+ * @return array { name, where it comes from }.
+ */
+function keel_health_suggest_name( $user ) {
+	$full = trim( $user->first_name . ' ' . $user->last_name );
+	if ( '' !== $full && 0 !== strcasecmp( $full, $user->user_login ) ) {
+		return array( $full, __( 'From their first and last name.', 'keel-speed-security' ) );
+	}
+	if ( '' !== (string) $user->nickname && 0 !== strcasecmp( $user->nickname, $user->user_login ) && ! is_email( $user->nickname ) ) {
+		return array( $user->nickname, __( 'From their nickname.', 'keel-speed-security' ) );
+	}
+	$site = trim( wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) );
+	/* translators: %s: site name */
+	return array( '' === $site ? __( 'Website team', 'keel-speed-security' ) : sprintf( __( '%s team', 'keel-speed-security' ), $site ), __( 'Their profile has no full name. If they publish articles, type their full name.', 'keel-speed-security' ) );
+}
+
+/**
+ * Popup: other public names.
+ *
+ * @param string $id Popup ID.
+ */
+function keel_health_popup_names( $id ) {
+	keel_health_popup_open( $id, 'id-card', __( 'Choose public names', 'keel-speed-security' ), __( 'We filled in a suggestion for each account. Change any you like, then save.', 'keel-speed-security' ) );
+	?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="st-fixnames">
+				<input type="hidden" name="action" value="keel_health_names">
+				<input type="hidden" name="_st_return" value="<?php echo esc_attr( keel_admin_url( 'hardening', 'health' ) ); ?>">
+				<?php wp_nonce_field( 'keel_health_names' ); ?>
+				<div class="st-adjust__body">
+					<?php $can_save = false; ?>
+					<?php foreach ( keel_exposed_logins() as $user ) : ?>
+						<?php
+						$allowed  = current_user_can( 'edit_user', $user->ID );
+						$can_save = $can_save || $allowed;
+						$suggest  = keel_health_suggest_name( $user );
+						$field    = $id . '-' . $user->ID;
+						?>
+						<div class="st-fixname">
+							<label for="<?php echo esc_attr( $field ); ?>">
+								<?php /* translators: %s: login name */ ?>
+								<span><?php echo esc_html( sprintf( __( 'Public name for %s', 'keel-speed-security' ), $user->user_login ) ); ?></span>
+							</label>
+							<?php if ( $allowed ) : ?>
+								<input type="text" class="st-input" id="<?php echo esc_attr( $field ); ?>" name="names[<?php echo (int) $user->ID; ?>]" value="<?php echo esc_attr( $suggest[0] ); ?>" maxlength="100" autocomplete="off" data-login="<?php echo esc_attr( $user->user_login ); ?>" data-same="<?php esc_attr_e( 'This is the login name. Choose another public name.', 'keel-speed-security' ); ?>" aria-describedby="<?php echo esc_attr( $field . '-help' ); ?>">
+								<span class="st-muted" id="<?php echo esc_attr( $field . '-help' ); ?>"><?php echo esc_html( $suggest[1] ); ?></span>
+							<?php else : ?>
+								<span class="st-muted"><?php esc_html_e( 'Only someone who can edit this account can change it.', 'keel-speed-security' ); ?></span>
+							<?php endif; ?>
+						</div>
+					<?php endforeach; ?>
+					<p class="st-adjust__note"><?php echo wp_kses( keel_icon( 'info', 15 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Login names and passwords stay the same. Names shown next to existing articles change too. Leave a field empty to keep that name.', 'keel-speed-security' ); ?></span></p>
+				</div>
+				<footer class="st-adjust__foot">
+					<button type="button" class="st-btn" data-mp-dialog-close><?php esc_html_e( 'Cancel', 'keel-speed-security' ); ?></button>
+					<?php if ( $can_save ) : ?>
+						<button type="submit" class="st-btn st-btn--primary"><?php echo wp_kses( keel_icon( 'check-circle', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Save names', 'keel-speed-security' ); ?></span></button>
+					<?php endif; ?>
+				</footer>
+			</form>
+		</div>
+	</dialog>
+	<?php
+}
+
+/**
+ * Save the names from the popup. Only accounts from its list, and only public names.
+ *
+ * @param array $names User ID => name.
+ * @return array { saved, error }.
+ */
+function keel_health_save_names( $names ) {
+	$listed = array();
+	foreach ( keel_exposed_logins() as $user ) {
+		$listed[ $user->ID ] = $user;
+	}
+	$change = array();
+	foreach ( $names as $id => $name ) {
+		$user = $listed[ (int) $id ] ?? null;
+		$name = is_string( $name ) ? trim( sanitize_text_field( $name ) ) : '';
+		if ( ! $user || '' === $name || ! current_user_can( 'edit_user', $user->ID ) ) {
+			continue;
+		}
+		if ( 0 === strcasecmp( $name, $user->user_login ) || is_email( $name ) ) {
+			/* translators: %s: login name */
+			return array( 0, sprintf( __( 'Nothing was saved: choose a public name for %s that is not the login name or an email address.', 'keel-speed-security' ), $user->user_login ) );
+		}
+		$change[ $user->ID ] = array( $user, mb_substr( $name, 0, 100 ) );
+	}
+	$saved = 0;
+	foreach ( $change as $id => list( $user, $name ) ) {
+		$data = array( 'ID' => $id, 'display_name' => $name );
+		// Some themes show the nickname instead. WordPress fills it in with the login name.
+		if ( 0 === strcasecmp( (string) $user->nickname, $user->user_login ) ) {
+			$data['nickname'] = $name;
+		}
+		$result = wp_update_user( wp_slash( $data ) );
+		if ( is_wp_error( $result ) ) {
+			return array( $saved, $user->user_login . ': ' . $result->get_error_message() );
+		}
+		$saved++;
+	}
+	return array( $saved, '' );
+}
+
+/**
+ * Popup: replace an account called "admin".
+ *
+ * @param string $id Popup ID.
+ */
+function keel_health_popup_admin( $id ) {
+	$names = implode( ', ', wp_list_pluck( keel_risky_admin_users(), 'user_login' ) );
+	/* translators: %s: login names */
+	keel_health_popup_open( $id, 'id-card', sprintf( __( 'Replace the account %s', 'keel-speed-security' ), $names ), __( 'WordPress cannot rename a login, so you make a new account and move everything to it. It takes about two minutes.', 'keel-speed-security' ) );
+	?>
+			<div class="st-adjust__body">
+				<ol class="st-fixsteps">
+					<li><?php esc_html_e( 'Create a new Administrator with a login name that is hard to guess. It needs an email address no other account uses.', 'keel-speed-security' ); ?></li>
+					<li><?php esc_html_e( 'Log out, then log in with the new account. Check that you can open this page.', 'keel-speed-security' ); ?></li>
+					<li><?php esc_html_e( 'In Users, delete the old account. Choose "Attribute all content to" and pick the new account, or its pages and posts are deleted.', 'keel-speed-security' ); ?></li>
+				</ol>
+			</div>
+			<footer class="st-adjust__foot">
+				<button type="button" class="st-btn" data-mp-dialog-close><?php esc_html_e( 'Close', 'keel-speed-security' ); ?></button>
+				<a class="st-btn" href="<?php echo esc_url( admin_url( 'users.php' ) ); ?>"><?php esc_html_e( 'Open Users', 'keel-speed-security' ); ?></a>
+				<?php if ( current_user_can( 'create_users' ) ) : ?>
+					<a class="st-btn st-btn--primary" href="<?php echo esc_url( admin_url( 'user-new.php' ) ); ?>"><?php esc_html_e( 'Create the new account', 'keel-speed-security' ); ?></a>
+				<?php endif; ?>
+			</footer>
+		</div>
+	</dialog>
+	<?php
+}
+
 
 
 // Monitoring.
@@ -1902,7 +2130,7 @@ function keel_admin_log_groups( $channel ) {
 	}
 	return array(
 		'logins'   => array( __( 'Logins', 'keel-speed-security' ), 'login', array( 'login_ok', 'new_device' ) ),
-		'failed'   => array( __( 'Failed logins', 'keel-speed-security' ), 'key', array( 'login_failed', '2fa_failed', 'login_hidden' ) ),
+		'failed'   => array( __( 'Failed logins', 'keel-speed-security' ), 'key', array( 'login_failed', '2fa_failed', '2fa_mistake', 'login_hidden' ) ),
 		'blocked'  => array( __( 'Blocked', 'keel-speed-security' ), 'ban', array( 'lockout', 'blocked', 'botcheck', 'country_block', 'blocklist', 'username_block' ) ),
 		'system'   => array( __( 'Errors & backups', 'keel-speed-security' ), 'alert', array( 'php_fatal', 'backup', 'backup_failed', 'password_forced', 'idle_logout' ) ),
 		'probes'   => array( __( 'File probes', 'keel-speed-security' ), 'folder', array( 'probe' ) ),
@@ -1910,7 +2138,7 @@ function keel_admin_log_groups( $channel ) {
 		'floods'   => array( __( 'Too many requests', 'keel-speed-security' ), 'zap', array( 'rate_limit' ) ),
 		'attacks'  => array( __( 'Attacks', 'keel-speed-security' ), 'shield', array( 'waf_block', 'waf_log' ) ),
 		'files'    => array( __( 'File changes', 'keel-speed-security' ), 'file-check', array( 'integrity', 'scan_alert', 'malware_found', 'malware_cleaned' ) ),
-		'accounts' => array( __( 'Accounts', 'keel-speed-security' ), 'id-card', array( 'new_admin', 'admin_outside', '2fa_enabled', '2fa_disabled', 'user_locked', 'account_attacked', 'magic_sent', 'magic_login', 'untrusted_login', 'device_trusted', 'session_hijack', 'password_expired', 'tool' ) ),
+		'accounts' => array( __( 'Accounts', 'keel-speed-security' ), 'id-card', array( 'new_admin', 'admin_outside', 'host_admin', 'host_admin_login', '2fa_enabled', '2fa_disabled', 'user_locked', 'account_attacked', 'magic_sent', 'magic_login', 'untrusted_login', 'device_trusted', 'session_refused', 'session_hijack', 'password_expired', 'tool' ) ),
 		'hub'      => array( __( 'Hub', 'keel-speed-security' ), 'cloud', array( 'hub_refused', 'hub_bans' ) ),
 		'other'    => array( __( 'Other', 'keel-speed-security' ), 'list', array() ),
 	);
@@ -1939,6 +2167,7 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 	$page   = isset( $_GET['log_page'] ) ? max( 1, absint( $_GET['log_page'] ) ) : 1;
 	$group  = isset( $_GET['log_group'] ) ? sanitize_key( $_GET['log_group'] ) : '';
 	$range  = isset( $_GET['log_range'] ) ? sanitize_key( $_GET['log_range'] ) : '';
+	$flat   = 'security' !== $channel || ! empty( $_GET['log_flat'] );
 	// phpcs:enable
 
 	$groups = keel_admin_log_groups( $channel );
@@ -1961,7 +2190,7 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 		}
 	}
 
-	$result = keel_log_query( $channel, $query );
+	$result = $flat ? keel_log_query( $channel, $query ) : keel_log_by_address( $query );
 	$pages  = max( 1, (int) ceil( $result['total'] / 50 ) );
 	$types  = keel_log_types( $channel );
 	if ( $group ) {
@@ -1972,12 +2201,13 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 		. ( $clear && $result['total'] ? keel_admin_tool_button_html( $clear, __( 'Clear', 'keel-speed-security' ), 'small danger' ) : '' );
 
 	/* translators: %s: count */
-	keel_admin_card_open( __( 'Entries', 'keel-speed-security' ), 'file-text', sprintf( _n( '%s entry', '%s entries', $result['total'], 'keel-speed-security' ), number_format_i18n( $result['total'] ) ), $actions );
+	$summary = $flat ? sprintf( _n( '%s entry', '%s entries', $result['total'], 'keel-speed-security' ), number_format_i18n( $result['total'] ) ) : __( 'One row per address, with the last thing it did. Click a row to see everything else.', 'keel-speed-security' );
+	keel_admin_card_open( __( 'Entries', 'keel-speed-security' ), 'file-text', $summary, $actions );
 
 	if ( $groups ) {
 		$counts = keel_log_type_counts( $channel, $since );
-		$link   = function ( $key ) use ( $location, $search, $range ) {
-			return keel_admin_url( $location[0], $location[1], array_filter( array( 'log_group' => $key, 'log_s' => $search, 'log_range' => $range ) ) );
+		$link   = function ( $key ) use ( $location, $search, $range, $channel, $flat ) {
+			return keel_admin_url( $location[0], $location[1], array_filter( array( 'log_group' => $key, 'log_s' => $search, 'log_range' => $range, 'log_flat' => 'security' === $channel && $flat ? 1 : 0 ) ) );
 		};
 		echo '<nav class="st-logtabs" aria-label="' . esc_attr__( 'Event types', 'keel-speed-security' ) . '">';
 		echo wp_kses( sprintf( '<a class="st-logtab%1$s" href="%2$s">%3$s<span>%4$s</span><b>%5$s</b></a>', '' === $group ? ' is-active' : '', esc_url( $link( '' ) ), keel_icon( 'grid', 15 ), esc_html__( 'All', 'keel-speed-security' ), esc_html( number_format_i18n( array_sum( $counts ) ) ) ), keel_allowed_html() );
@@ -1997,6 +2227,9 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 	<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="st-logfilter">
 		<?php if ( $group ) : ?>
 			<input type="hidden" name="log_group" value="<?php echo esc_attr( $group ); ?>">
+		<?php endif; ?>
+		<?php if ( 'security' === $channel && $flat ) : ?>
+			<input type="hidden" name="log_flat" value="1">
 		<?php endif; ?>
 		<?php if ( $groups ) : ?>
 			<select class="st-input" name="log_range" onchange="this.form.submit()">
@@ -2019,7 +2252,10 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 		<?php endif; ?>
 		<button type="submit" class="st-btn"><?php echo wp_kses( keel_icon( 'search', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Filter', 'keel-speed-security' ); ?></span></button>
 		<?php if ( $search || $type || $range ) : ?>
-			<a class="st-btn" href="<?php echo esc_url( keel_admin_url( $location[0], $location[1], array_filter( array( 'log_group' => $group ) ) ) ); ?>"><?php esc_html_e( 'Reset', 'keel-speed-security' ); ?></a>
+			<a class="st-btn" href="<?php echo esc_url( keel_admin_url( $location[0], $location[1], array_filter( array( 'log_group' => $group, 'log_flat' => 'security' === $channel && $flat ? 1 : 0 ) ) ) ); ?>"><?php esc_html_e( 'Reset', 'keel-speed-security' ); ?></a>
+		<?php endif; ?>
+		<?php if ( 'security' === $channel ) : ?>
+			<a class="st-btn" href="<?php echo esc_url( keel_admin_url( $location[0], $location[1], array_filter( array( 'log_group' => $group, 'log_s' => $search, 'log_type' => $type, 'log_range' => $range, 'log_flat' => $flat ? 0 : 1 ) ) ) ); ?>"><?php echo $flat ? esc_html__( 'Group by address', 'keel-speed-security' ) : esc_html__( 'Show every entry', 'keel-speed-security' ); ?></a>
 		<?php endif; ?>
 	</form>
 	<?php
@@ -2034,7 +2270,7 @@ function keel_admin_log_browser( $channel, $location, $clear = '' ) {
 				}
 				continue;
 			}
-			$url = keel_admin_url( $location[0], $location[1], array_filter( array( 'log_s' => $search, 'log_type' => $type, 'log_group' => $group, 'log_range' => $range, 'log_page' => $n ) ) );
+			$url = keel_admin_url( $location[0], $location[1], array_filter( array( 'log_s' => $search, 'log_type' => $type, 'log_group' => $group, 'log_range' => $range, 'log_flat' => 'security' === $channel && $flat ? 1 : 0, 'log_page' => $n ) ) );
 			printf( '<a class="st-chip%s" href="%s">%d</a>', $n === $page ? ' is-active' : '', esc_url( $url ), (int) $n );
 		}
 		echo '</div>';
@@ -2059,12 +2295,15 @@ function keel_admin_log_rows( $channel, $rows, $compact = false ) {
 	$when = function ( $row ) {
 		return '<span title="' . esc_attr( wp_date( 'Y-m-d H:i:s', (int) $row->created ) ) . '">' . esc_html( sprintf( /* translators: %s: time */ __( '%s ago', 'keel-speed-security' ), human_time_diff( (int) $row->created ) ) ) . '</span>';
 	};
-	$ip = function ( $row ) {
+	$ip = function ( $row ) use ( $channel ) {
+		if ( '' === $row->ip && 'security' === $channel ) {
+			return '<span class="st-muted">' . esc_html__( 'This site', 'keel-speed-security' ) . '</span>';
+		}
 		return $row->ip ? '<code>' . esc_html( $row->ip ) . '</code>' . ( (int) $row->anonymized ? ' <span class="st-muted" title="' . esc_attr__( 'Anonymised for privacy', 'keel-speed-security' ) . '">*</span>' : '' ) : '-';
 	};
 	?>
 	<div class="st-table-wrap">
-		<table class="st-table">
+		<table class="st-table<?php echo 'security' === $channel && ! $compact ? ' st-logtable' : ''; ?>">
 			<thead>
 				<tr>
 					<?php if ( 'activity' === $channel ) : ?>
@@ -2079,8 +2318,11 @@ function keel_admin_log_rows( $channel, $rows, $compact = false ) {
 			</thead>
 			<tbody>
 				<?php foreach ( $rows as $row ) : ?>
-					<?php $label = keel_admin_log_label( $channel, $row->type ); ?>
-					<tr>
+					<?php
+					$label = keel_admin_log_label( $channel, $row->type );
+					$more  = ! $compact && (int) ( $row->group_n ?? 1 ) > 1;
+					?>
+					<tr<?php echo $more ? ' class="st-logip" data-log-ip="' . esc_attr( $row->ip ) . '"' : ''; ?>>
 						<?php if ( 'activity' === $channel ) : ?>
 							<td><strong><?php echo esc_html( $row->message ); ?></strong></td>
 							<td class="st-muted"><?php echo esc_html( $row->extra['object'] ?? '' ); ?></td>
@@ -2099,9 +2341,23 @@ function keel_admin_log_rows( $channel, $rows, $compact = false ) {
 						<?php else : ?>
 							<td><span class="st-evt st-evt--<?php echo esc_attr( $label[0] ); ?>"><span class="st-evt__ic"><?php echo wp_kses( keel_icon( keel_admin_log_icon( $row->type ), 15 ), keel_allowed_html() ); ?></span><?php echo esc_html( $label[1] ); ?></span></td>
 							<td><?php echo esc_html( $row->username ?: '-' ); ?></td>
-							<td><?php echo wp_kses( $ip( $row ), keel_allowed_html() ); ?></td>
+							<td>
+								<?php if ( $more ) : ?>
+									<button type="button" class="st-logip__open" aria-expanded="false" data-log-ip-open><?php echo wp_kses( keel_icon( 'chevron', 14 ) . $ip( $row ), keel_allowed_html() ); ?><span class="st-logip__n"><?php echo esc_html( number_format_i18n( $row->group_n ) ); ?><span class="screen-reader-text"> <?php esc_html_e( 'entries', 'keel-speed-security' ); ?></span></span></button>
+								<?php else : ?>
+									<?php echo wp_kses( $ip( $row ), keel_allowed_html() ); ?>
+								<?php endif; ?>
+							</td>
 							<td><?php echo wp_kses( $when( $row ), keel_allowed_html() ); ?></td>
-							<?php if ( ! $compact ) : ?><td class="st-muted"><?php echo esc_html( $row->message ); ?></td><?php endif; ?>
+							<?php if ( ! $compact ) : ?>
+								<td class="st-muted">
+									<?php echo esc_html( keel_log_text( $row ) ); ?>
+									<?php if ( ! empty( $row->refused ) && 'blocked' !== $row->type ) : ?>
+										<?php /* translators: 1: count, 2: time */ ?>
+										<br><strong class="st-logip__refused"><?php echo esc_html( sprintf( _n( '%1$s request refused (latest %2$s ago)', '%1$s requests refused (latest %2$s ago)', $row->refused, 'keel-speed-security' ), number_format_i18n( $row->refused ), human_time_diff( $row->refused_at ) ) ); ?></strong>
+									<?php endif; ?>
+								</td>
+							<?php endif; ?>
 						<?php endif; ?>
 					</tr>
 				<?php endforeach; ?>
@@ -2110,6 +2366,55 @@ function keel_admin_log_rows( $channel, $rows, $compact = false ) {
 	</div>
 	<?php
 }
+
+// Everything one address did (security log, opened with its row).
+add_action(
+	'wp_ajax_keel_log_address',
+	function () {
+		check_ajax_referer( 'keel_admin', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( null, 403 );
+		}
+		$ip   = isset( $_POST['ip'] ) ? sanitize_text_field( wp_unslash( $_POST['ip'] ) ) : '';
+		$page = isset( $_POST['page'] ) ? max( 1, absint( $_POST['page'] ) ) : 1;
+		if ( ! filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+			wp_send_json_error( null, 400 );
+		}
+		$result = keel_log_query( 'security', array( 'ip' => $ip, 'page' => $page, 'per_page' => 50, 'refused_last' => true ) );
+		ob_start();
+		if ( 1 === $page ) {
+			$ban = keel_firewall_row( $ip );
+			if ( $ban && (int) $ban->until > time() ) {
+				$since = wp_date( 'j M Y, H:i', (int) $ban->created );
+				echo '<p class="st-logip__ban">' . wp_kses( keel_icon( 'ban', 15 ), keel_allowed_html() ) . '<span><strong>';
+				if ( (int) $ban->permanent ) {
+					/* translators: %s: date */
+					echo esc_html( sprintf( __( 'Banned for good on %s', 'keel-speed-security' ), $since ) );
+				} else {
+					/* translators: 1: date, 2: date */
+					echo esc_html( sprintf( __( 'Blocked on %1$s, until %2$s', 'keel-speed-security' ), $since, wp_date( 'j M Y, H:i', (int) $ban->until ) ) );
+				}
+				echo '</strong> ' . esc_html( '(' . keel_firewall_reason_label( $ban->reason ) . ') ' . $ban->detail ) . '</span></p>';
+			}
+			echo '<ul class="st-logip__list">';
+		}
+		foreach ( $result['rows'] as $row ) {
+			$label = keel_admin_log_label( 'security', $row->type );
+			echo '<li><time>' . esc_html( wp_date( 'j M Y, H:i:s', (int) $row->created ) ) . '</time>';
+			echo '<span class="st-issue st-issue--' . esc_attr( $label[0] ) . '">' . esc_html( $label[1] ) . '</span>';
+			echo '<span>' . ( $row->username ? '<strong>' . esc_html( $row->username ) . '</strong> ' : '' ) . esc_html( keel_log_text( $row ) );
+			if ( ! empty( $row->extra['last'] ) && ! empty( $row->extra['path'] ) ) {
+				/* translators: %s: path */
+				echo ' <span class="st-muted">' . esc_html( sprintf( __( 'First: %s', 'keel-speed-security' ), $row->extra['path'] ) ) . '</span>';
+			}
+			echo '</span></li>';
+		}
+		if ( 1 === $page ) {
+			echo '</ul>';
+		}
+		wp_send_json_success( array( 'html' => ob_get_clean(), 'more' => $result['total'] > $page * 50 ) );
+	}
+);
 
 function keel_panel_activity() {
 	keel_admin_log_browser( 'activity', array( 'monitoring', 'activity' ), 'keel_clear_activity' );
@@ -2199,12 +2504,14 @@ function keel_panel_browser_cache() {
 				array(
 					/* translators: %s: header */
 					'label' => sprintf( __( 'Files are cached by browsers (Cache-Control: %s)', 'keel-speed-security' ), $test['cache_control'] ?: '-' ),
+					'todo'  => __( 'Browsers do not keep the files', 'keel-speed-security' ),
 					'ok'    => false !== strpos( $test['cache_control'], 'max-age' ),
 					'help'  => __( 'The rules may not be active yet, or the server could not request itself.', 'keel-speed-security' ),
 				),
 				array(
 					/* translators: %s: encoding */
 					'label' => sprintf( __( 'Files are compressed (%s)', 'keel-speed-security' ), $test['encoding'] ?: __( 'none', 'keel-speed-security' ) ),
+					'todo'  => __( 'Files are not compressed', 'keel-speed-security' ),
 					'ok'    => in_array( $test['encoding'], array( 'gzip', 'br' ), true ),
 					'help'  => __( 'Ask your host to enable mod_deflate or Brotli.', 'keel-speed-security' ),
 				),
@@ -2276,7 +2583,7 @@ function keel_panel_email() {
 	}
 
 	$mode    = keel_mail_mode();
-		$text = __( 'Sending with the server\'s basic PHP mail function.', 'keel-speed-security' );
+		$text = keel_mail_state()[2];
 	$actions = keel_admin_tool_button_html( 'keel_smtp_test', __( 'Send test email', 'keel-speed-security' ), 'small primary', 'mail' );
 
 	keel_admin_card_open( __( 'Status', 'keel-speed-security' ), 'mail', $text, $actions );
@@ -2562,7 +2869,7 @@ function keel_panel_wizard() {
 		$keel_my_ip = keel_client_ip();
 		if ( keel_ip_is_public( $keel_my_ip ) && ! keel_ip_in_list( $keel_my_ip, 'ip_whitelist' ) ) :
 			?>
-			<label class="st-check" style="display:flex;gap:10px;align-items:flex-start;margin-top:14px">
+			<label class="st-agree" style="margin-top:14px">
 				<input type="checkbox" name="allow_my_ip" value="1">
 				<span>
 					<?php

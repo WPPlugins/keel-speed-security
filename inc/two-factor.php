@@ -127,6 +127,9 @@ function keel_2fa_issue_email_code( &$state, $user ) {
 	$code = (string) random_int( 100000, 999999 );
 
 	$state['email_hash']    = keel_2fa_hash_code( $code );
+	// The last few codes, to recognise one from an earlier email. They never log anyone in.
+	$sent = array_slice( array_merge( array( $state['email_hash'] ), (array) get_transient( 'keel_2fa_sent_' . $user->ID ) ), 0, 6 );
+	set_transient( 'keel_2fa_sent_' . $user->ID, array_filter( $sent ), HOUR_IN_SECONDS );
 	$state['email_expires'] = time() + 10 * MINUTE_IN_SECONDS;
 	$state['sent_at']       = time();
 
@@ -229,7 +232,36 @@ function keel_2fa_code_screen( $token, $state, $error = '', $notice = '' ) {
 		<?php endif; ?>
 	</form>
 	<?php
+	// One click, one check. A page brought back with the Back button works again.
+	wp_print_inline_script_tag( 'document.forms.loginform.addEventListener("submit",function(e){if(this.dataset.sent){e.preventDefault();return;}this.dataset.sent="1";});window.addEventListener("pageshow",function(){delete document.forms.loginform.dataset.sent;});' );
 	login_footer( 'keel_2fa_code' );
+}
+
+/**
+ * Why a wrong code is an innocent mistake, or '' for a wrong guess. Innocent mistakes are logged,
+ * but never count towards a block.
+ *
+ * @param array   $state Login state.
+ * @param string  $code Code typed.
+ * @param WP_User $user User.
+ * @return string Empty | expired | older | repeated | ''.
+ */
+function keel_2fa_mistake( $state, $code, $user ) {
+	if ( '' === preg_replace( '/[^A-Za-z0-9]/', '', $code ) ) {
+		return 'empty';
+	}
+	$hash = keel_2fa_hash_code( preg_replace( '/\D/', '', $code ) );
+	if ( 'email' === $state['method'] ) {
+		if ( hash_equals( (string) $state['email_hash'], $hash ) ) {
+			return 'expired';
+		}
+		foreach ( (array) get_transient( 'keel_2fa_sent_' . $user->ID ) as $sent ) {
+			if ( is_string( $sent ) && hash_equals( $sent, $hash ) ) {
+				return 'older';
+			}
+		}
+	}
+	return isset( $state['wrong'] ) && hash_equals( (string) $state['wrong'], keel_2fa_hash_code( $code ) ) ? 'repeated' : '';
 }
 
 // Step 2: check the code.
@@ -279,9 +311,25 @@ add_action(
 				&& hash_equals( (string) $state['email_hash'], keel_2fa_hash_code( preg_replace( '/\D/', '', $code ) ) );
 		}
 
+		$mistake = $valid ? '' : keel_2fa_mistake( $state, $code, $user );
+		if ( $mistake ) {
+			$why = array(
+				'empty'    => array( __( 'Enter the code first.', 'keel-speed-security' ), __( 'no code was entered', 'keel-speed-security' ) ),
+				'expired'  => array( __( 'That code has expired. Send a new code.', 'keel-speed-security' ), __( 'the right code, but it had expired', 'keel-speed-security' ) ),
+				'older'    => array( __( 'That code is from an earlier email. Use the one in the newest email.', 'keel-speed-security' ), __( 'a code from an earlier email', 'keel-speed-security' ) ),
+				'repeated' => array( __( 'That code is not valid. Try again.', 'keel-speed-security' ), __( 'the same code again', 'keel-speed-security' ) ),
+			)[ $mistake ];
+			/* translators: %s: reason */
+			keel_security_log( '2fa_mistake', sprintf( __( 'Two-factor code not accepted: %s (does not count towards a block)', 'keel-speed-security' ), $why[1] ), $user->user_login, array( 'method' => $state['method'], 'reason' => $mistake ) );
+			keel_2fa_code_screen( $token, $state, $why[0] );
+			exit;
+		}
+
 		if ( ! $valid ) {
 			$state['tries']++;
-			keel_security_log( '2fa_failed', __( 'Wrong two-factor code', 'keel-speed-security' ), $user->user_login );
+			$state['wrong'] = keel_2fa_hash_code( $code );
+			/* translators: %s: email or app */
+			keel_security_log( '2fa_failed', sprintf( __( 'Wrong two-factor code (%s)', 'keel-speed-security' ), 'email' === $state['method'] ? __( 'email', 'keel-speed-security' ) : __( 'authenticator app', 'keel-speed-security' ) ), $user->user_login, array( 'method' => $state['method'], 'reason' => 'wrong' ) );
 			do_action( 'wp_login_failed', $user->user_login, new WP_Error( 'keel_2fa', 'invalid code' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core hook.
 
 			if ( $state['tries'] >= 5 ) {
@@ -291,8 +339,7 @@ add_action(
 			}
 
 			keel_2fa_save_state( $token, $state );
-			$expired = 'email' === $state['method'] && time() > (int) $state['email_expires'];
-			keel_2fa_code_screen( $token, $state, $expired ? __( 'That code has expired. Send a new code.', 'keel-speed-security' ) : __( 'That code is not valid. Try again.', 'keel-speed-security' ) );
+			keel_2fa_code_screen( $token, $state, __( 'That code is not valid. Try again.', 'keel-speed-security' ) );
 			exit;
 		}
 

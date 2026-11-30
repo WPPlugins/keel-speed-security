@@ -13,6 +13,20 @@ const KEEL_DEVICES_META = '_keel_known_devices';
 const KEEL_DEVICE_COOKIE = 'keel_device';
 
 /**
+ * Send the device cookie for the same paths as WordPress' own login cookie.
+ *
+ * @param string $cookie Value.
+ */
+function keel_device_send_cookie( $cookie ) {
+	if ( headers_sent() ) {
+		return;
+	}
+	foreach ( array_unique( array( COOKIEPATH ? COOKIEPATH : '/', SITECOOKIEPATH ? SITECOOKIEPATH : '/' ) ) as $path ) {
+		setcookie( KEEL_DEVICE_COOKIE, $cookie, time() + YEAR_IN_SECONDS, $path, COOKIE_DOMAIN, is_ssl(), true );
+	}
+}
+
+/**
  * Short description of the browser, e.g.
  *
  * @param string $ua User agent.
@@ -77,16 +91,15 @@ if ( keel_setting( 'alert_new_device' ) ) {
 				$cookie = strtolower( wp_generate_password( 32, false, false ) );
 				$token  = hash_hmac( 'sha256', $cookie, wp_salt( 'auth' ) );
 			}
-			setcookie( KEEL_DEVICE_COOKIE, $cookie, time() + YEAR_IN_SECONDS, COOKIEPATH ?: '/', COOKIE_DOMAIN, is_ssl(), true );
+			keel_device_send_cookie( $cookie );
 
 			if ( ! $first && ! $known_device && ! $known_ip ) {
 				$ua   = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
 				$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 
-				wp_mail(
-					$user->user_email,
-					/* translators: %s: site name */
-					sprintf( __( '[%s] New login to your account', 'keel-speed-security' ), $site ),
+				keel_notify_user(
+					$user,
+					__( 'New login to your account', 'keel-speed-security' ),
 					sprintf(
 						/* translators: 1: name, 2: site, 3: device, 4: IP, 5: time, 6: profile URL */
 						__( "Hi %1\$s,\n\nYour account on %2\$s was just used to log in from a new device.\n\nDevice: %3\$s\nIP address: %4\$s\nTime: %5\$s\n\nIf this was you, there is nothing to do.\nIf it was not, change your password right away: %6\$s", 'keel-speed-security' ),
@@ -111,6 +124,100 @@ if ( keel_setting( 'alert_new_device' ) ) {
 	);
 }
 
+// Accounts of the hosting company.
+
+/**
+ * Whether an account is one the hosting company adds by itself: listed by the administrator, or
+ * WP Engine's own account, on WP Engine only. Names can be copied, so this only makes the message
+ * less urgent: a password login to such an account is always reported at once.
+ *
+ * @param string $login Username.
+ * @param string $email Email.
+ * @return bool
+ */
+function keel_host_admin( $login, $email ) {
+	$login = strtolower( trim( (string) $login ) );
+	$list  = array_filter( array_map( 'trim', preg_split( '/[,\s]+/', strtolower( (string) keel_setting( 'host_admins' ) ) ) ) );
+	if ( '' !== $login && in_array( $login, $list, true ) ) {
+		return true;
+	}
+	return ( defined( 'WPE_APIKEY' ) || function_exists( 'is_wpe' ) ) && 'wpengine' === $login && preg_match( '/@wpengine\.com$/i', (string) $email );
+}
+
+/**
+ * Whether the host's own must-use plugin is adding the account: the code that called WordPress
+ * must be in its folder. Code in normal plugins, themes and uploads never counts.
+ *
+ * @return bool
+ */
+function keel_host_code() {
+	$mu   = trailingslashit( wp_normalize_path( (string) realpath( keel_mu_plugins_dir() ) ) );
+	$core = array( wp_normalize_path( keel_wp_dir() . 'wp-includes/' ), wp_normalize_path( keel_wp_dir() . 'wp-admin/' ), trailingslashit( wp_normalize_path( KEEL_DIR ) ) );
+	foreach ( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) as $step ) { // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- finds who adds the administrator.
+		if ( empty( $step['file'] ) ) {
+			continue;
+		}
+		$file = wp_normalize_path( $step['file'] );
+		foreach ( $core as $dir ) {
+			if ( 0 === strpos( $file, $dir ) ) {
+				continue 2;
+			}
+		}
+		// The first file outside WordPress and Keel is the one that did it.
+		return '/' !== $mu && 0 === strpos( $file, $mu ) && 1 === preg_match( '#^(?:wpengine-common|wpe-wp-sign-on-plugin|kinsta-mu-plugins|gd-system-plugin)(?:/|\.php$)#', substr( $file, strlen( $mu ) ) );
+	}
+	return false;
+}
+
+/**
+ * A host account used with a password: hosts log in without one, so it may be a copied name.
+ *
+ * @param WP_User $user User.
+ * @param string  $how What happened.
+ */
+function keel_host_admin_password( $user, $how ) {
+	if ( ! $user instanceof WP_User || ! user_can( $user, 'manage_options' ) || ! keel_host_admin( $user->user_login, $user->user_email ) || get_transient( 'keel_host_admin_' . $user->ID ) ) {
+		return;
+	}
+	set_transient( 'keel_host_admin_' . $user->ID, 1, HOUR_IN_SECONDS );
+	/* translators: 1: username, 2: email, 3: what happened, 4: IP address */
+	$text = sprintf( __( 'The hosting account "%1$s" (%2$s): %3$s, from %4$s. Hosting companies log in without a password, so somebody may have copied the name of their account.', 'keel-speed-security' ), $user->user_login, $user->user_email, $how, keel_client_ip() );
+	keel_security_log( 'host_admin_login', $text, $user->user_login );
+	keel_warn(
+		__( 'URGENT: a password was used for a hosting account', 'keel-speed-security' ),
+		$text . "\n\n" . __( 'If your host did not do this, remove the account\'s administrator rights now, change all administrator passwords and run a malware scan:', 'keel-speed-security' ) . "\n" . admin_url( 'users.php?role=administrator' ) . "\n" . keel_admin_url( 'monitoring', 'malware' ),
+		true,
+		'host_admin_login'
+	);
+	if ( function_exists( 'keel_telemetry_alert' ) ) {
+		keel_telemetry_alert( 'host_admin_login', 'critical', __( 'Password used for a hosting account', 'keel-speed-security' ), array( 'message' => $text ) );
+	}
+}
+
+add_filter(
+	'authenticate',
+	function ( $user, $username, $password ) {
+		if ( $user instanceof WP_User && '' !== (string) $password ) {
+			keel_host_admin_password( $user, __( 'logged in with a password', 'keel-speed-security' ) );
+		}
+		return $user;
+	},
+	9999,
+	3
+);
+add_action(
+	'application_password_did_authenticate',
+	function ( $user ) {
+		keel_host_admin_password( $user, __( 'used an application password', 'keel-speed-security' ) );
+	}
+);
+add_action(
+	'after_password_reset',
+	function ( $user ) {
+		keel_host_admin_password( $user, __( 'had its password reset', 'keel-speed-security' ) );
+	}
+);
+
 // New administrator.
 
 /**
@@ -120,19 +227,33 @@ if ( keel_setting( 'alert_new_device' ) ) {
  * @param string $how What happened.
  */
 function keel_alert_new_admin( $user_id, $how ) {
+	// WordPress announces the same new administrator more than once (role added, role set, registered).
+	static $told = array();
+	$blog = get_current_blog_id();
+	if ( isset( $told[ $blog . ':' . $user_id ] ) ) {
+		return;
+	}
+	$told[ $blog . ':' . $user_id ] = 1;
+
 	$user   = get_userdata( $user_id );
 	$actor  = wp_get_current_user();
-	$site   = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 	$by     = $actor->exists() ? $actor->user_login : __( 'an automated process or plugin', 'keel-speed-security' );
 
 	if ( ! $user ) {
 		return;
 	}
 
-	wp_mail(
-		keel_admin_emails(),
-		/* translators: 1: site, 2: username */
-		sprintf( __( '[%1$s] %2$s is now an administrator', 'keel-speed-security' ), $site, $user->user_login ),
+	// Expected when an administrator, WP-CLI or the host does it; serious when it just happens.
+	// ("wp cron event run" also runs plugin code, so scheduled tasks do not count as WP-CLI.)
+	$expected = ( $actor->exists() && user_can( $actor, 'promote_users' ) && (int) $actor->ID !== (int) $user_id )
+		|| ( defined( 'WP_CLI' ) && WP_CLI && ! wp_doing_cron() )
+		|| keel_host_admin( $user->user_login, $user->user_email )
+		|| keel_host_code();
+
+	$GLOBALS['keel_new_admin_expected'] = $expected;
+	keel_warn(
+		/* translators: %s: username */
+		sprintf( __( '%s is now an administrator', 'keel-speed-security' ), $user->user_login ),
 		sprintf(
 			/* translators: 1: username, 2: email, 3: how, 4: by, 5: IP, 6: time, 7: users URL */
 			__( "A user now has full administrator access.\n\nUser: %1\$s (%2\$s)\nWhat happened: %3\$s\nDone by: %4\$s\nIP address: %5\$s\nTime: %6\$s\n\nIf you did not expect this, remove the user immediately and change all administrator passwords:\n%7\$s", 'keel-speed-security' ),
@@ -143,7 +264,9 @@ function keel_alert_new_admin( $user_id, $how ) {
 			keel_client_ip(),
 			wp_date( 'Y-m-d H:i T' ),
 			admin_url( 'users.php' )
-		)
+		),
+		! $expected,
+		'new_admin'
 	);
 
 	keel_security_log( 'new_admin', $how, $user->user_login );

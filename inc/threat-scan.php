@@ -222,15 +222,15 @@ function keel_threat_scan_alert( $before, $after ) {
 		$lines[] = sprintf( __( '%1$s %2$s: %3$s', 'keel-speed-security' ), $item['name'], $item['version'], $item['title'] ) . ( $item['fixed'] ? ' ' . sprintf( /* translators: %s: version */ __( '(fixed in %s: update it)', 'keel-speed-security' ), $item['fixed'] ) : ' ' . __( '(no fix yet: consider switching it off)', 'keel-speed-security' ) );
 	}
 	if ( keel_setting( 'scan_notify' ) ) {
-		wp_mail(
-			function_exists( 'keel_admin_emails' ) ? keel_admin_emails() : array( get_option( 'admin_email' ) ),
-			/* translators: %s: site name */
-			sprintf( $flagged ? __( '[%s] URGENT: Google lists the site as dangerous', 'keel-speed-security' ) : __( '[%s] Security problems found in plugins or themes', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
-			implode( "\n\n", $lines ) . "\n\n" . keel_admin_url( 'monitoring', 'scan' )
+		keel_warn(
+			$flagged ? __( 'Google lists the site as dangerous', 'keel-speed-security' ) : __( 'Security problems found in plugins or themes', 'keel-speed-security' ),
+			implode( "\n\n", $lines ) . "\n\n" . keel_admin_url( 'monitoring', 'scan' ),
+			false,
+			$flagged ? 'google_blocklist' : 'vulnerability'
 		);
 	}
 	if ( function_exists( 'keel_telemetry_alert' ) ) {
-		keel_telemetry_alert( $flagged ? 'google_blocklist' : 'vulnerability', $flagged ? 'critical' : 'warning', $flagged ? __( 'Google lists the site as dangerous', 'keel-speed-security' ) : sprintf( /* translators: %d: count */ _n( '%d new known vulnerability', '%d new known vulnerabilities', count( $new ), 'keel-speed-security' ), count( $new ) ), array( 'items' => $lines ) );
+		keel_telemetry_alert( $flagged ? 'google_blocklist' : 'vulnerability', 'warning', $flagged ? __( 'Google lists the site as dangerous', 'keel-speed-security' ) : sprintf( /* translators: %d: count */ _n( '%d new known vulnerability', '%d new known vulnerabilities', count( $new ), 'keel-speed-security' ), count( $new ) ), array( 'items' => $lines ) );
 	}
 	keel_security_log( 'scan_alert', implode( ' | ', array_slice( $lines, 0, 5 ) ) );
 }

@@ -192,25 +192,99 @@ function keel_backup_database( $label = 'manual' ) {
  */
 function keel_backup_run( $kind, $label ) {
 	set_transient( 'keel_backup_running', $kind, HOUR_IN_SECONDS );
+	$started          = (array) get_option( 'keel_backup_started', array() );
+	$started[ $kind ] = time();
+	update_option( 'keel_backup_started', $started, false );
+	$done = false;
+	// When PHP stops halfway (time or memory limit), say so right away if it still can.
+	register_shutdown_function(
+		function () use ( $kind, &$done ) {
+			$error = $done ? null : error_get_last();
+			if ( $error && in_array( $error['type'], array( E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR ), true ) ) {
+				keel_backup_failed( $kind, strtok( (string) $error['message'], "\n" ) );
+			}
+		}
+	);
 	try {
 			$result = keel_backup_database( $label );
 	} catch ( \Throwable $e ) {
 		$result = new WP_Error( 'keel_backup_crash', $e->getMessage() );
 	}
+	$done = true;
 	delete_transient( 'keel_backup_running' );
 	if ( is_wp_error( $result ) ) {
-		/* translators: 1: kind, 2: error */
-		keel_security_log( 'backup_failed', sprintf( __( '%1$s backup failed: %2$s', 'keel-speed-security' ), keel_backup_kind_label( $kind ), $result->get_error_message() ) );
-		if ( function_exists( 'keel_telemetry_alert' ) ) {
-			keel_telemetry_alert( 'backup_failed', 'warning', __( 'A backup failed', 'keel-speed-security' ), array( 'error' => $result->get_error_message() ) );
-		}
+		keel_backup_failed( $kind, $result->get_error_message() );
 		return $result;
 	}
 	$last          = (array) get_option( 'keel_backup_last', array() );
 	$last[ $kind ] = time();
 	update_option( 'keel_backup_last', $last, false );
+	keel_backup_clear( 'keel_backup_started', $kind );
+	keel_backup_clear( 'keel_backup_error', $kind );
 	return $result;
 }
+
+/**
+ * Forget one kind in a list kept per kind.
+ *
+ * @param string $option Option.
+ * @param string $kind Db | files.
+ */
+function keel_backup_clear( $option, $kind ) {
+	$list = (array) get_option( $option, array() );
+	if ( isset( $list[ $kind ] ) ) {
+		unset( $list[ $kind ] );
+		update_option( $option, $list, false );
+	}
+}
+
+/**
+ * A backup failed: log it, and tell the site's reports address (daily email) and the hub (a warning).
+ * The weekly summary repeats it until a backup of that kind works again.
+ *
+ * @param string $kind Db | files.
+ * @param string $error What went wrong.
+ */
+function keel_backup_failed( $kind, $error ) {
+	delete_transient( 'keel_backup_running' );
+	keel_backup_clear( 'keel_backup_started', $kind );
+	$errors          = (array) get_option( 'keel_backup_error', array() );
+	$errors[ $kind ] = array( 'time' => time(), 'error' => $error );
+	update_option( 'keel_backup_error', $errors, false );
+
+	/* translators: 1: kind, 2: error */
+	$text = sprintf( __( '%1$s backup failed: %2$s', 'keel-speed-security' ), keel_backup_kind_label( $kind ), $error );
+	keel_security_log( 'backup_failed', $text );
+	keel_warn( __( 'A backup failed', 'keel-speed-security' ), $text . "\n" . keel_backup_last_text( $kind ) . "\n" . keel_admin_url( 'tools', 'backups' ), false, 'backup_failed' );
+	if ( function_exists( 'keel_telemetry_alert' ) ) {
+		keel_telemetry_alert( 'backup_failed', 'warning', __( 'A backup failed', 'keel-speed-security' ), array( 'error' => $error ) );
+	}
+}
+
+/**
+ * "Last good backup: ..." for one kind.
+ *
+ * @param string $kind Db | files.
+ * @return string
+ */
+function keel_backup_last_text( $kind ) {
+	$last = (int) ( ( (array) get_option( 'keel_backup_last', array() ) )[ $kind ] ?? 0 );
+	/* translators: %s: date */
+	return $last ? sprintf( __( 'Last good one: %s.', 'keel-speed-security' ), wp_date( 'j M Y, H:i', $last ) ) : __( 'There is no good one yet.', 'keel-speed-security' );
+}
+
+/**
+ * Notice backups that started but never finished (the server stopped them without an error).
+ */
+function keel_backup_check_unfinished() {
+	foreach ( (array) get_option( 'keel_backup_started', array() ) as $kind => $time ) {
+		if ( (int) $time < time() - 2 * HOUR_IN_SECONDS ) {
+			/* translators: %s: date */
+			keel_backup_failed( $kind, sprintf( __( 'The backup that started on %s never finished. The server probably stopped it (time or memory limit).', 'keel-speed-security' ), wp_date( 'j M Y, H:i', (int) $time ) ) );
+		}
+	}
+}
+add_action( KEEL_PRIVACY_CRON, 'keel_backup_check_unfinished' );
 
 add_action(
 	'keel_backup_now',

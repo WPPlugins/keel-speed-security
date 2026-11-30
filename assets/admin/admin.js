@@ -381,11 +381,142 @@
         });
     });
     document.querySelectorAll('[data-audit-issue]').forEach(function (b) {
+        // Links from the overview open the report on one problem.
+        if (window.location.hash === '#issue=' + b.getAttribute('data-audit-issue')) {
+            window.setTimeout(function () { b.click(); }, 0);
+        }
         b.addEventListener('click', function () {
             auditFilter('all', b.getAttribute('data-audit-issue'), b.querySelector('.st-seoissues__label').textContent);
             var table = document.querySelector('.st-audit');
             if (table) { table.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
         });
+    });
+
+    /* Links from the overview open a "Fix" popup. */
+    if (/^#keel-fix-[a-z]+$/.test(window.location.hash)) {
+        var fix = document.getElementById(window.location.hash.slice(1));
+        if (fix && fix.showModal) {
+            fix.showModal();
+        }
+    }
+
+    /* Security health: a public name must not be the login name. */
+    document.querySelectorAll('.st-fixnames input[data-login]').forEach(function (input) {
+        input.addEventListener('input', function () {
+            input.setCustomValidity(input.value.trim().toLowerCase() === input.getAttribute('data-login').toLowerCase() ? input.getAttribute('data-same') : '');
+        });
+    });
+
+    /* SEO audit: every page with the same title or description, in a popup. */
+    document.addEventListener('click', function (e) {
+        var opener = e.target.closest('[data-dupes-open]');
+        if (!opener) { return; }
+        var key = opener.getAttribute('data-dupes-open');
+        var isTitle = opener.getAttribute('data-dupes-kind') === 'title';
+        var rows = [].slice.call(document.querySelectorAll('.st-audit tbody tr')).filter(function (row) {
+            return (' ' + row.getAttribute('data-dupes') + ' ').indexOf(' ' + key + ' ') !== -1;
+        });
+        document.querySelectorAll('dialog.st-dupes').forEach(function (d) { d.remove(); });
+        var dialog = document.createElement('dialog');
+        dialog.className = 'st-dupes';
+        var head = document.createElement('div');
+        head.className = 'st-dupes__head';
+        var title = document.createElement('h3');
+        title.id = 'st-dupes-title';
+        title.textContent = (isTitle ? t.dupTitle : t.dupDesc) + ' (' + rows.length + ')';
+        var close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'st-modal__close';
+        close.setAttribute('aria-label', t.close || 'Close');
+        close.setAttribute('data-mp-dialog-close', '');
+        close.textContent = '×';
+        head.append(title, close);
+        var text = document.createElement('p');
+        text.className = 'st-dupes__text';
+        text.textContent = opener.closest('tr').querySelector(isTitle ? '.st-serp__title' : '.st-serp__desc').textContent;
+        var list = document.createElement('ul');
+        rows.forEach(function (row) {
+            var li = document.createElement('li');
+            var what = document.createElement('span');
+            var name = document.createElement('strong');
+            name.textContent = row.querySelector('.st-audit__page strong').textContent;
+            var url = document.createElement('span');
+            url.className = 'st-muted';
+            url.textContent = row.querySelector('.st-serp__url').textContent;
+            what.append(name, url);
+            li.append(what, row.querySelector('.st-row-actions').cloneNode(true));
+            list.append(li);
+        });
+        dialog.setAttribute('aria-labelledby', 'st-dupes-title');
+        dialog.append(head, text, list);
+        dialog.addEventListener('close', function () { dialog.remove(); opener.focus(); });
+        (document.querySelector('.st-wrap') || document.body).append(dialog);
+        dialog.showModal();
+    });
+
+    /* Security log: a row per address, opened to show everything it did. */
+    document.addEventListener('click', function (e) {
+        var row = e.target.closest('tr[data-log-ip]');
+        if (!row || (e.target.closest('a, button') && !e.target.closest('[data-log-ip-open]')) || String(window.getSelection())) { return; }
+        var button = row.querySelector('[data-log-ip-open]');
+        var open = button.getAttribute('aria-expanded') !== 'true';
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        row.classList.toggle('is-open', open);
+        var next = row.nextElementSibling;
+        if (next && next.classList.contains('st-logip__more')) {
+            next.hidden = !open;
+            return;
+        }
+        var more = document.createElement('tr');
+        more.className = 'st-logip__more';
+        var cell = document.createElement('td');
+        cell.colSpan = row.cells.length;
+        cell.textContent = t.loading || 'Loading...';
+        more.append(cell);
+        row.after(more);
+
+        var page = 0;
+        var load = function () {
+            var body = new FormData();
+            body.append('action', 'keel_log_address');
+            body.append('nonce', cfg.nonce);
+            body.append('ip', row.getAttribute('data-log-ip'));
+            body.append('page', ++page);
+            return window.fetch(cfg.ajax, { method: 'POST', credentials: 'same-origin', body: body }).then(function (r) { return r.json(); }).then(function (r) {
+                if (!r || !r.success) { throw new Error(); }
+                if (page === 1) {
+                    cell.innerHTML = r.data.html;
+                } else {
+                    cell.querySelector('.st-logip__list').insertAdjacentHTML('beforeend', r.data.html);
+                }
+                var old = cell.querySelector('[data-log-more]');
+                if (old) { old.remove(); }
+                if (r.data.more) {
+                    var again = document.createElement('button');
+                    again.type = 'button';
+                    again.className = 'st-btn st-btn--small';
+                    again.setAttribute('data-log-more', '');
+                    again.textContent = t.showMore || 'Show more';
+                    again.addEventListener('click', function () {
+                        again.disabled = true;
+                        load();
+                    });
+                    cell.append(again);
+                }
+            }).catch(function () {
+                if (page === 1) {
+                    // Closed and opened again, it tries once more.
+                    more.remove();
+                    row.classList.remove('is-open');
+                    button.setAttribute('aria-expanded', 'false');
+                } else {
+                    page--;
+                    var retry = cell.querySelector('[data-log-more]');
+                    if (retry) { retry.disabled = false; }
+                }
+            });
+        };
+        load();
     });
 
     /* WebP tool. */

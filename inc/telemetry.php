@@ -105,6 +105,7 @@ function keel_hub_reset_connection( $hub, $new_id = false ) {
 	$state['secret']     = '';
 	$state['last_error'] = '';
 	$state['last_sent']  = 0;
+	$state['hub_mails']  = '';
 	update_option( KEEL_TELEMETRY_OPTION, $state, false );
 	keel_telemetry_ensure_identity();
 	delete_option( 'keel_hub_bans_state' ); // Shared bans: sync from the start with the new hub.
@@ -700,11 +701,11 @@ function keel_telemetry_payload() {
 			'score'      => $checks ? (int) round( count( array_filter( wp_list_pluck( $checks, 'ok' ) ) ) / count( $checks ) * 100 ) : 100,
 			'checks'     => array_map( function ( $c ) { return array( 'label' => $c['label'], 'ok' => (bool) $c['ok'] ); }, array_values( $checks ) ),
 			'integrity'  => $integrity,
-			'malware'    => function_exists( 'keel_malware_report' ) ? keel_telemetry_try( 'malware scan', 'keel_malware_report', array() ) : array(),
+			'malware'    => function_exists( 'keel_fscan_report' ) ? keel_telemetry_try( 'malware scan', 'keel_fscan_report', array() ) : array(),
 			'vulnerable' => $vulnerable,
 			'bans'       => $bans,
 			'config'     => array(
-				'file_editing'    => ! ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ),
+				'file_editing'    => ! keel_file_editor_off(),
 				'debug'           => defined( 'WP_DEBUG' ) && WP_DEBUG,
 				'debug_display'   => defined( 'WP_DEBUG' ) && WP_DEBUG && ( ! defined( 'WP_DEBUG_DISPLAY' ) || WP_DEBUG_DISPLAY ),
 				'registration'    => (bool) get_option( 'users_can_register' ),
@@ -740,7 +741,7 @@ function keel_telemetry_payload() {
 			'disabled' => keel_disabled_sections(),
 			'sections' => count( keel_switchable_sections() ),
 			'settings' => $settings,
-			'mail'     => keel_mail_mode(),
+			'mail'     => keel_mail_sender()[0],
 		),
 		'stats'        => array(
 			'security_score'  => $checks ? (int) round( count( array_filter( wp_list_pluck( $checks, 'ok' ) ) ) / count( $checks ) * 100 ) : 100,
@@ -899,7 +900,11 @@ function keel_telemetry_send() {
 
 	try {
 		$payload = $state['enabled'] ? keel_telemetry_payload() : keel_telemetry_basic_payload();
-		$result  = keel_telemetry_post( 'report', $payload, 30 );
+		$to      = keel_admin_emails();
+		if ( $state['enabled'] && $to && keel_setting( 'warnings_daily' ) ) {
+			$payload['notify'] = keel_digest_fingerprint( $to[0] );
+		}
+		$result = keel_telemetry_post( 'report', $payload, 30, true );
 	} catch ( \Throwable $e ) {
 		$payload = array();
 		/* translators: 1: error, 2: file and line */
@@ -910,6 +915,8 @@ function keel_telemetry_send() {
 	$state['last_error'] = is_wp_error( $result ) ? $result->get_error_message() : '';
 	if ( ! is_wp_error( $result ) ) {
 		$state['last_sent'] = time();
+		// The hub sends its daily email to the same address: it takes this site's warnings along.
+		$state['hub_mails'] = ! empty( $payload['notify'] ) && is_array( $result ) && true === ( $result['mails'] ?? null ) ? $payload['notify'] : '';
 		delete_option( 'keel_telemetry_pending' );
 
 		// New known vulnerabilities since the last report: alert.
@@ -927,7 +934,7 @@ function keel_telemetry_send() {
 	}
 	update_option( KEEL_TELEMETRY_OPTION, $state, false );
 
-	return $result;
+	return is_wp_error( $result ) ? $result : true;
 }
 add_action( KEEL_TELEMETRY_CRON, 'keel_telemetry_send' );
 add_action( KEEL_TELEMETRY_CRON . '_now', 'keel_telemetry_send' );
@@ -1056,12 +1063,12 @@ add_action(
 					$files[ $kind ] = array_slice( (array) ( $result[ $kind ] ?? array() ), 0, 100 );
 				}
 				$new = array_slice( (array) ( $GLOBALS['keel_integrity_new'] ?? array() ), 0, 100 );
-				keel_telemetry_alert( 'integrity', 'critical', __( 'Files changed: the site may be hacked', 'keel-speed-security' ), array( 'message' => $message, 'new' => $new, 'files' => $files ) );
+				keel_telemetry_alert( 'integrity', ! empty( $GLOBALS['keel_integrity_severe'] ) ? 'critical' : 'warning', ! empty( $GLOBALS['keel_integrity_severe'] ) ? __( 'Files changed: the site may be hacked', 'keel-speed-security' ) : __( 'WordPress files are missing', 'keel-speed-security' ), array( 'message' => $message, 'new' => $new, 'files' => $files ) );
 				return;
 
 			case 'new_admin':
 				/* translators: %s: username */
-				keel_telemetry_alert( 'new_admin', 'critical', sprintf( __( 'New administrator account: %s', 'keel-speed-security' ), $user ), array( 'message' => $message, 'user' => $user ) );
+				keel_telemetry_alert( 'new_admin', ! empty( $GLOBALS['keel_new_admin_expected'] ) ? 'warning' : 'critical', sprintf( __( 'New administrator account: %s', 'keel-speed-security' ), $user ), array( 'message' => $message, 'user' => $user ) );
 				return;
 
 			case 'new_device':

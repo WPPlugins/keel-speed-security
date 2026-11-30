@@ -36,14 +36,14 @@ function keel_dashboard_groups() {
 function keel_dashboard_widgets() {
 	return array(
 		// Health.
-		'security'  => array( __( 'Security score', 'keel-speed-security' ), 'shield', 'health', __( 'How many security basics are in place, and what is missing.', 'keel-speed-security' ), 1, 'keel_widget_security' ),
-		'speed'     => array( __( 'Speed', 'keel-speed-security' ), 'gauge', 'health', __( 'Which speed features are working: cache, lazy loading, WebP, minify.', 'keel-speed-security' ), 1, 'keel_widget_speed' ),
-		'seo'       => array( __( 'SEO', 'keel-speed-security' ), 'search', 'health', __( 'Share of pages with an SEO description, plus visibility and sitemap.', 'keel-speed-security' ), 1, 'keel_widget_seo' ),
-		'email'     => array( __( 'Email', 'keel-speed-security' ), 'mail', 'health', __( 'How email is sent and whether anything failed this week.', 'keel-speed-security' ), 1, 'keel_widget_email' ),
+		'security'  => array( __( 'Security score', 'keel-speed-security' ), 'shield', 'health', __( 'How many security basics are in place, and what is missing.', 'keel-speed-security' ), 1, 'keel_widget_security', array( 'hardening', 'health' ) ),
+		'speed'     => array( __( 'Speed', 'keel-speed-security' ), 'gauge', 'health', __( 'Which speed features are working: cache, lazy loading, WebP, minify.', 'keel-speed-security' ), 1, 'keel_widget_speed', array( 'speed', '' ) ),
+		'seo'       => array( __( 'SEO', 'keel-speed-security' ), 'search', 'health', __( 'Share of pages with an SEO description, plus visibility and sitemap.', 'keel-speed-security' ), 1, 'keel_widget_seo', function_exists( 'keel_panel_audit' ) ? array( 'seo', 'audit' ) : array( 'seo', 'status' ) ),
+		'email'     => array( __( 'Email', 'keel-speed-security' ), 'mail', 'health', __( 'How email is sent and whether anything failed this week.', 'keel-speed-security' ), 1, 'keel_widget_email', array( 'tools', 'email' ) ),
 
 		// Security & activity.
-		'week'      => array( __( 'Last 7 days', 'keel-speed-security' ), 'activity', 'activity', __( 'Threats stopped, blocks, logins, wrong passwords, missing pages and changes.', 'keel-speed-security' ), 2, 'keel_widget_week' ),
-		'chart'     => array( __( 'Threats per day', 'keel-speed-security' ), 'chart', 'activity', __( 'Bar chart of threats stopped each day over the last 2 weeks.', 'keel-speed-security' ), 2, 'keel_widget_chart' ),
+		'week'      => array( __( 'Last 7 days', 'keel-speed-security' ), 'activity', 'activity', __( 'Threats stopped, blocks, logins, wrong passwords, missing pages and changes.', 'keel-speed-security' ), 2, 'keel_widget_week', array( 'monitoring', 'security_log' ) ),
+		'chart'     => array( __( 'Threats per day', 'keel-speed-security' ), 'chart', 'activity', __( 'Bar chart of threats stopped each day over the last 2 weeks.', 'keel-speed-security' ), 2, 'keel_widget_chart', array( 'monitoring', 'security_log' ) ),
 		'events'    => array( __( 'Security events', 'keel-speed-security' ), 'shield', 'activity', __( 'The latest entries of the security log.', 'keel-speed-security' ), 2, 'keel_widget_events', array( 'monitoring', 'security_log' ) ),
 		'changes'   => array( __( 'Recent changes', 'keel-speed-security' ), 'history', 'activity', __( 'Who changed what in wp-admin, most recent first.', 'keel-speed-security' ), 2, 'keel_widget_changes', array( 'monitoring', 'activity' ) ),
 		'logins'    => array( __( 'Recent logins', 'keel-speed-security' ), 'login', 'activity', __( 'The latest successful logins with user and address.', 'keel-speed-security' ), 2, 'keel_widget_logins', array( 'monitoring', 'security_log' ) ),
@@ -193,6 +193,7 @@ function keel_dashboard_render_widget( $id, $width = 0 ) {
 	}
 	$width = max( 1, min( 4, $width ? (int) $width : $widget[4] ) );
 	$link  = isset( $widget[6] ) ? keel_admin_url( $widget[6][0], $widget[6][1] ) : '';
+	$whole = $link && in_array( $id, array( 'security', 'speed', 'seo', 'email' ), true ); // The whole box opens the section.
 	$sizes = array(
 		1 => __( 'Small', 'keel-speed-security' ),
 		2 => __( 'Half', 'keel-speed-security' ),
@@ -200,13 +201,13 @@ function keel_dashboard_render_widget( $id, $width = 0 ) {
 		4 => __( 'Full width', 'keel-speed-security' ),
 	);
 	?>
-	<section class="st-widget" data-widget="<?php echo esc_attr( $id ); ?>" data-width="<?php echo (int) $width; ?>" aria-label="<?php echo esc_attr( $widget[0] ); ?>">
+	<section class="st-widget<?php echo $whole ? ' st-widget--go' : ''; ?>" data-widget="<?php echo esc_attr( $id ); ?>" data-width="<?php echo (int) $width; ?>" aria-label="<?php echo esc_attr( $widget[0] ); ?>">
 		<header class="st-widget__head">
 			<button type="button" class="st-widget__grip" data-widget-grip title="<?php esc_attr_e( 'Drag to move', 'keel-speed-security' ); ?>" aria-label="<?php esc_attr_e( 'Drag to move', 'keel-speed-security' ); ?>"><?php echo wp_kses( keel_icon( 'menu', 16 ), keel_allowed_html() ); ?></button>
 			<span class="st-widget__icon"><?php echo wp_kses( keel_icon( $widget[1], 16 ), keel_allowed_html() ); ?></span>
 			<h3><?php echo esc_html( $widget[0] ); ?></h3>
 			<?php if ( $link ) : ?>
-				<a class="st-widget__link" href="<?php echo esc_url( $link ); ?>" title="<?php esc_attr_e( 'Open', 'keel-speed-security' ); ?>"><?php echo wp_kses( keel_icon( 'chevron', 16 ), keel_allowed_html() ); ?></a>
+				<a class="st-widget__link" href="<?php echo esc_url( $link ); ?>" title="<?php esc_attr_e( 'Open', 'keel-speed-security' ); ?>" aria-label="<?php echo esc_attr( sprintf( /* translators: %s: box */ __( 'Open %s', 'keel-speed-security' ), $widget[0] ) ); ?>"><?php echo wp_kses( keel_icon( 'chevron', 16 ), keel_allowed_html() ); ?></a>
 			<?php endif; ?>
 			<span class="st-widget__edit">
 				<span class="st-widget__sizes" role="group" aria-label="<?php esc_attr_e( 'Width', 'keel-speed-security' ); ?>">
@@ -242,8 +243,8 @@ function keel_panel_dashboard() {
 	}
 
 	// The malware scan comes first: start it, watch it, or see what it found.
-	if ( function_exists( 'keel_malware_hero' ) && ! keel_network_mode() ) {
-		keel_malware_hero( 'overview' );
+	if ( function_exists( 'keel_fscan_hero' ) && ! keel_network_mode() ) {
+		keel_fscan_hero( 'overview' );
 	}
 
 	$user   = wp_get_current_user();
@@ -442,7 +443,7 @@ function keel_dashboard_meter( $value, $big, $sub, $items ) {
 				<span class="st-meter__sub"><?php echo esc_html( $sub ); ?></span>
 				<span class="st-meter__items">
 					<?php foreach ( array_slice( keel_dashboard_failed_first( $items ), 0, 3 ) as $item ) : ?>
-						<span class="st-meter__item<?php echo $item[0] ? ' is-ok' : ''; ?>"><?php echo esc_html( $item[1] ); ?></span>
+						<?php keel_dashboard_meter_item( $item ); ?>
 					<?php endforeach; ?>
 				</span>
 			</span>
@@ -460,12 +461,26 @@ function keel_dashboard_meter( $value, $big, $sub, $items ) {
 		<span class="st-meter__sub"><?php echo esc_html( $sub ); ?></span>
 		<span class="st-meter__items">
 			<?php foreach ( array_slice( keel_dashboard_failed_first( $items ), 0, 3 ) as $item ) : ?>
-				<span class="st-meter__item<?php echo $item[0] ? ' is-ok' : ''; ?>"><?php echo esc_html( $item[1] ); ?></span>
+				<?php keel_dashboard_meter_item( $item ); ?>
 			<?php endforeach; ?>
 		</span>
 		</span>
 	</div>
 	<?php
+}
+
+/**
+ * One line of a score box, as a link to its setting when it has one.
+ *
+ * @param array $item [ ok, text, link? ].
+ */
+function keel_dashboard_meter_item( $item ) {
+	$class = 'st-meter__item' . ( $item[0] ? ' is-ok' : '' );
+	if ( empty( $item[2] ) ) {
+		echo '<span class="' . esc_attr( $class ) . '">' . esc_html( $item[1] ) . '</span>';
+		return;
+	}
+	echo '<a class="' . esc_attr( $class ) . '" href="' . esc_url( $item[2] ) . '">' . esc_html( $item[1] ) . '</a>';
 }
 
 /**
@@ -516,14 +531,14 @@ function keel_dashboard_meter_data( $id ) {
 			$passed = count( array_filter( wp_list_pluck( $checks, 'ok' ) ) );
 			$score  = $checks ? (int) round( $passed / count( $checks ) * 100 ) : 100;
 			/* translators: 1: passed, 2: total */
-			return array( $score, $score . '/100', sprintf( __( '%1$d of %2$d basics in place', 'keel-speed-security' ), $passed, count( $checks ) ), array_map( function ( $c ) { return array( (bool) $c['ok'], $c['label'] ); }, array_values( $checks ) ) );
+			return array( $score, $score . '/100', sprintf( __( '%1$d of %2$d basics in place', 'keel-speed-security' ), $passed, count( $checks ) ), array_map( function ( $c ) { return array( (bool) $c['ok'], $c['label'], ! $c['ok'] && ! empty( $c['popup'] ) ? keel_admin_url( 'hardening', 'health' ) . '#' . $c['popup'] : ( $c['link'] ?? '' ) ); }, array_values( $checks ) ) );
 
 		case 'speed':
 			$host   = keel_host_cache();
 			$items  = array(
-				array( keel_page_cache_active() || $host, $host ? sprintf( /* translators: %s: host */ __( 'Page cache (%s)', 'keel-speed-security' ), $host ) : __( 'Page cache', 'keel-speed-security' ) ),
-				array( (bool) keel_setting( 'lazy_enabled' ), __( 'Lazy loading', 'keel-speed-security' ) ),
-				array( (bool) keel_setting( 'browser_cache_enabled' ), __( 'Browser cache', 'keel-speed-security' ) ),
+				array( keel_page_cache_active() || $host, $host ? sprintf( /* translators: %s: host */ __( 'Page cache (%s)', 'keel-speed-security' ), $host ) : __( 'Page cache', 'keel-speed-security' ), keel_admin_url( 'caching', 'page_cache' ) ),
+				array( (bool) keel_setting( 'lazy_enabled' ), __( 'Lazy loading', 'keel-speed-security' ), keel_admin_url( 'speed', 'lazy' ) ),
+				array( (bool) keel_setting( 'browser_cache_enabled' ), __( 'Browser cache', 'keel-speed-security' ), keel_admin_url( 'caching', 'browser_cache' ) ),
 			);
 			$ok = count( array_filter( wp_list_pluck( $items, 0 ) ) );
 			return array( (int) round( 100 * $ok / count( $items ) ), $ok . '/' . count( $items ), __( 'speed features working', 'keel-speed-security' ), $items );
@@ -532,9 +547,9 @@ function keel_dashboard_meter_data( $id ) {
 			$audit  = function_exists( 'keel_seo_audit_cached' ) ? keel_seo_audit_cached() : array( 'totals' => array( 'items' => 0, 'error' => 0, 'warn' => 0, 'ok' => 0, 'score' => 100 ), 'issues' => array() );
 			$t      = $audit['totals'];
 			$top    = array();
-			foreach ( array_slice( array_filter( (array) $audit['issues'], function ( $i ) { return 'info' !== $i['level']; } ), 0, 3 ) as $issue ) {
+			foreach ( array_slice( array_filter( (array) $audit['issues'], function ( $i ) { return 'info' !== $i['level']; } ), 0, 3, true ) as $key => $issue ) {
 				/* translators: 1: problem, 2: pages */
-				$top[] = array( false, sprintf( __( '%1$s: %2$d pages', 'keel-speed-security' ), $issue['label'], $issue['count'] ) );
+				$top[] = array( false, sprintf( __( '%1$s: %2$d pages', 'keel-speed-security' ), $issue['label'], $issue['count'] ), keel_admin_url( 'seo', 'audit' ) . '#issue=' . $key );
 			}
 			return array(
 				get_option( 'blog_public' ) ? (int) $t['score'] : 0,
@@ -544,27 +559,34 @@ function keel_dashboard_meter_data( $id ) {
 				array_merge(
 					$top,
 					array(
-					array( (bool) get_option( 'blog_public' ), __( 'Visible to search engines', 'keel-speed-security' ) ),
-					array( (bool) keel_setting( 'sitemap_enabled' ), __( 'Sitemap', 'keel-speed-security' ) ),
-					array( '' !== (string) keel_setting( 'seo_default_description' ) && (int) keel_setting( 'site_logo' ), __( 'Site identity filled in', 'keel-speed-security' ) ),
-					array( (bool) keel_setting( 'indexnow_enabled' ), __( 'Instant indexing', 'keel-speed-security' ) ),
+					array( (bool) get_option( 'blog_public' ), __( 'Visible to search engines', 'keel-speed-security' ), admin_url( 'options-reading.php' ) ),
+					array( (bool) keel_setting( 'sitemap_enabled' ), __( 'Sitemap', 'keel-speed-security' ), keel_admin_url( 'seo', function_exists( 'keel_panel_sitemap' ) ? 'sitemap' : 'status' ) ),
+					array( '' !== (string) keel_setting( 'seo_default_description' ) && (int) keel_setting( 'site_logo' ), __( 'Site identity filled in', 'keel-speed-security' ), keel_admin_url( 'seo', 'identity' ) ),
+					array( (bool) keel_setting( 'indexnow_enabled' ), __( 'Instant indexing', 'keel-speed-security' ), keel_admin_url( 'seo', 'indexing' ) ),
 					)
 				),
 			);
 
 		case 'email':
 			$data  = keel_dashboard_data();
-			$mode  = keel_mail_mode();
-			$names = array( 'google' => 'Google', 'smtp' => 'SMTP', 'php' => __( 'Basic PHP mail', 'keel-speed-security' ) );
+			$state = keel_mail_state();
+			$total = $data['sent'] + $data['mail_fail'];
+			$empty = keel_setting( 'email_log' ) ? __( 'No emails this week', 'keel-speed-security' ) : __( 'The email log is off', 'keel-speed-security' );
+			$items = array( array( 'ok' === $state[0], $state[2], keel_admin_url( 'tools', 'email' ) ) );
+			if ( $total ) {
+				$items[] = array(
+					! $data['mail_fail'],
+					/* translators: %s: count */
+					$data['mail_fail'] ? sprintf( _n( '%s email failed this week', '%s emails failed this week', $data['mail_fail'], 'keel-speed-security' ), number_format_i18n( $data['mail_fail'] ) ) : __( 'No failed emails', 'keel-speed-security' ),
+					keel_admin_url( 'tools', 'email' ),
+				);
+			}
 			return array(
-				'php' === $mode ? 30 : ( $data['mail_fail'] ? 60 : 100 ),
-				$names[ $mode ],
+				'bad' === $state[0] ? 30 : ( 'warn' === $state[0] || $data['mail_fail'] ? 60 : ( $total ? 100 : null ) ),
+				$state[1],
 				/* translators: 1: sent, 2: failed */
-				$data['sent'] + $data['mail_fail'] ? sprintf( __( '%1$d sent, %2$d failed this week', 'keel-speed-security' ), $data['sent'], $data['mail_fail'] ) : __( 'No emails this week', 'keel-speed-security' ),
-				array(
-					array( 'php' !== $mode, 'php' === $mode ? __( 'May land in spam: connect a mail service', 'keel-speed-security' ) : __( 'Sent through a real mail service', 'keel-speed-security' ) ),
-					array( ! $data['mail_fail'], __( 'No failed emails', 'keel-speed-security' ) ),
-				),
+				$total ? sprintf( __( '%1$d sent, %2$d failed this week', 'keel-speed-security' ), $data['sent'], $data['mail_fail'] ) : $empty,
+				$items,
 			);
 
 	}
@@ -592,8 +614,8 @@ function keel_widget_week() {
 	$stats = array(
 		array( 'shield', $data['stopped'], __( 'Threats stopped', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'security_log' ) ),
 		array( 'ban', $data['bans'], __( 'Blocked now', 'keel-speed-security' ), keel_admin_url( 'firewall', 'blocked' ) ),
-		array( 'login', $data['logins'], __( 'Logins', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'security_log' ) ),
-		array( 'key', $data['failed'], __( 'Wrong passwords', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'security_log' ) ),
+		array( 'login', $data['logins'], __( 'Logins', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'security_log', array( 'log_group' => 'logins', 'log_range' => '7d' ) ) ),
+		array( 'key', $data['failed'], __( 'Wrong passwords', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'security_log', array( 'log_group' => 'failed', 'log_range' => '7d' ) ) ),
 		array( 'cone', $data['missing'], __( 'Missing pages', 'keel-speed-security' ), keel_admin_url( 'tools', 'redirects' ) ),
 		array( 'history', $data['changes'], __( 'Changes', 'keel-speed-security' ), keel_admin_url( 'monitoring', 'activity' ) ),
 	);

@@ -9,10 +9,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const KEEL_MALWARE_STATE    = 'keel_malware_scan';
-const KEEL_MALWARE_FINDINGS = 'keel_malware_findings';
-const KEEL_MALWARE_IGNORED  = 'keel_malware_ignored';
-const KEEL_MALWARE_BG       = 'keel_malware_bg';
+const KEEL_SCAN_RULES_SHA256 = 'dd100311d6971d494e48a060f5f73c129db190009c76bf29817095883e5798ef'; // Of data/scan-rules.json; release.py checks it.
+const KEEL_FSCAN_STATE    = 'keel_malware_scan';
+const KEEL_FSCAN_FINDINGS = 'keel_malware_findings';
+const KEEL_FSCAN_IGNORED  = 'keel_malware_ignored';
+const KEEL_FSCAN_BG       = 'keel_malware_bg';
 const KEEL_ADMIN_WATCH_CRON = 'keel_admin_watch';
 
 // Storage.
@@ -23,7 +24,7 @@ const KEEL_ADMIN_WATCH_CRON = 'keel_admin_watch';
  * @param string $sub Optional sub folder.
  * @return string
  */
-function keel_malware_dir( $sub = '' ) {
+function keel_fscan_dir( $sub = '' ) {
 	$name = (string) get_option( 'keel_malware_folder', '' );
 	if ( ! preg_match( '/^(?:keel|mp)-malware-[a-z0-9]{12}$/', $name ) ) {
 		$name = 'keel-malware-' . strtolower( wp_generate_password( 12, false ) );
@@ -55,8 +56,8 @@ function keel_malware_dir( $sub = '' ) {
  * @param string $name File name in the working folder.
  * @return array
  */
-function keel_malware_read_json( $name ) {
-	$path = keel_malware_dir() . '/' . $name;
+function keel_fscan_read_json( $name ) {
+	$path = keel_fscan_dir() . '/' . $name;
 	if ( ! is_readable( $path ) ) {
 		return array();
 	}
@@ -70,8 +71,8 @@ function keel_malware_read_json( $name ) {
  * @param string $name File name.
  * @param array  $data Data.
  */
-function keel_malware_write_json( $name, $data ) {
-	keel_filesystem()->put_contents( keel_malware_dir() . '/' . $name, (string) wp_json_encode( $data ) );
+function keel_fscan_write_json( $name, $data ) {
+	keel_filesystem()->put_contents( keel_fscan_dir() . '/' . $name, (string) wp_json_encode( $data ) );
 }
 
 /**
@@ -80,7 +81,7 @@ function keel_malware_write_json( $name, $data ) {
  * @param string $path Absolute path.
  * @return string
  */
-function keel_malware_rel( $path ) {
+function keel_fscan_rel( $path ) {
 	$path = wp_normalize_path( $path );
 	$abs  = wp_normalize_path( keel_wp_dir() );
 	if ( 0 === strpos( $path, $abs ) ) {
@@ -91,7 +92,7 @@ function keel_malware_rel( $path ) {
 		return 'wp-content/' . substr( $path, strlen( $content ) );
 	}
 	// Outside WordPress, in the hosting account: "~/folder/file.php".
-	$account = keel_malware_account_root();
+	$account = keel_fscan_account_root();
 	if ( $account && 0 === strpos( $path, $account . '/' ) ) {
 		return '~/' . substr( $path, strlen( $account ) + 1 );
 	}
@@ -103,7 +104,7 @@ function keel_malware_rel( $path ) {
  *
  * @return string Normalized, no trailing slash.
  */
-function keel_malware_account_root() {
+function keel_fscan_account_root() {
 	static $root = null;
 	if ( null !== $root ) {
 		return $root;
@@ -149,18 +150,37 @@ function keel_malware_account_root() {
 }
 
 /**
+ * Why Full scan is not possible here.
+ *
+ * @return string '' when it is.
+ */
+function keel_fscan_no_account() {
+	if ( keel_fscan_account_root() ) {
+		return '';
+	}
+	$up = dirname( wp_normalize_path( untrailingslashit( keel_wp_dir() ) ) );
+	$up = strlen( $up ) < 2 ? '/' : $up;
+	if ( substr_count( $up, '/' ) < 2 ) {
+		/* translators: %s: folder */
+		return sprintf( __( 'Not available on this site. The folder above WordPress (%s) is at the top of the server and may hold more than your account, so Keel does not scan it. The normal scan covers your WordPress files and the database.', 'keel-speed-security' ), $up );
+	}
+	/* translators: %s: folder */
+	return sprintf( __( 'Not available on this site. Keel cannot read the folder above WordPress (%s). Hosts often block this. The normal scan covers your WordPress files and the database. To check the rest of the account, ask your host.', 'keel-speed-security' ), $up );
+}
+
+/**
  * Whether a path is inside the site (the only places the scanner reads and cleaning may touch).
  *
  * @param string $path Absolute path.
  * @return bool
  */
-function keel_malware_path_ok( $path ) {
+function keel_fscan_path_ok( $path ) {
 	$real = realpath( dirname( $path ) );
 	if ( false === $real ) {
 		return false;
 	}
 	$real = wp_normalize_path( $real ) . '/';
-	foreach ( array_filter( array( keel_wp_dir(), keel_content_dir() . '/', keel_malware_account_root() ? keel_malware_account_root() . '/' : '' ) ) as $root ) {
+	foreach ( array_filter( array( keel_wp_dir(), keel_content_dir() . '/', keel_fscan_account_root() ? keel_fscan_account_root() . '/' : '' ) ) as $root ) {
 		$root = wp_normalize_path( (string) realpath( $root ) ) . '/';
 		if ( '/' !== $root && 0 === strpos( $real, $root ) ) {
 			return true;
@@ -177,7 +197,7 @@ function keel_malware_path_ok( $path ) {
  * @param int    $size File size.
  * @return string
  */
-function keel_malware_php_in_media( $path, $size ) {
+function keel_fscan_php_in_media( $path, $size ) {
 	$bytes = (string) keel_read_file( $path, 16384 );
 	if ( $size > 16384 ) {
 		// Code is often appended at the end of a real image.
@@ -196,7 +216,7 @@ function keel_malware_php_in_media( $path, $size ) {
 		if ( strlen( $after ) < 8 || $plain / strlen( $after ) < 0.9 ) {
 			continue;
 		}
-		if ( preg_match( '/\b(?:eval|assert|base64_decode|gzinflate|gzuncompress|str_rot13|system|exec|passthru|shell_exec|popen|proc_open|file_put_contents|fwrite|move_uploaded_file|create_function|include|require)\b|\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b/i', $after ) ) {
+		if ( preg_match( keel_fscan_data()['media_code'], $after ) ) {
 			return 'strong';
 		}
 		if ( 0 === stripos( $tag[0], '<?php' ) ) {
@@ -214,7 +234,7 @@ function keel_malware_php_in_media( $path, $size ) {
  * @param string $rel Relative path.
  * @return bool
  */
-function keel_malware_other_official( $path, $rel ) {
+function keel_fscan_other_official( $path, $rel ) {
 	static $versions = array(), $sums = array();
 	$path = wp_normalize_path( $path );
 	if ( preg_match( '#^(.*/)((?:wp-admin|wp-includes)/.+|wp-[a-z-]+\.php|index\.php|xmlrpc\.php)$#', $path, $m ) ) {
@@ -225,7 +245,7 @@ function keel_malware_other_official( $path, $rel ) {
 		$version = $versions[ $root ];
 		if ( '' !== $version ) {
 			if ( ! isset( $sums[ 'core-' . $version ] ) ) {
-				$sums[ 'core-' . $version ] = keel_malware_checksums( 'core', '', $version );
+				$sums[ 'core-' . $version ] = keel_fscan_checksums( 'core', '', $version );
 			}
 			$want = $sums[ 'core-' . $version ][ $m[2] ] ?? '';
 			return '' !== $want && @md5_file( $path ) === $want; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
@@ -251,7 +271,7 @@ function keel_malware_other_official( $path, $rel ) {
 		}
 		$key = 'plugin-' . $slug . '-' . $version;
 		if ( ! isset( $sums[ $key ] ) ) {
-			$sums[ $key ] = keel_malware_checksums( 'plugin', $slug, $version );
+			$sums[ $key ] = keel_fscan_checksums( 'plugin', $slug, $version );
 		}
 		$want = (array) ( $sums[ $key ][ $m[3] ] ?? array() );
 		return $want && in_array( @hash_file( 'sha256', $path ), $want, true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
@@ -267,9 +287,9 @@ function keel_malware_other_official( $path, $rel ) {
  * @param string $version Version.
  * @return array core: path => md5; plugin: path => sha256[].
  */
-function keel_malware_checksums( $type, $slug, $version ) {
+function keel_fscan_checksums( $type, $slug, $version ) {
 	$name = sanitize_file_name( 'sums-' . $type . '-' . $slug . '-' . $version . '.json' );
-	$have = keel_malware_read_json( $name );
+	$have = keel_fscan_read_json( $name );
 	if ( $have ) {
 		return $have;
 	}
@@ -292,7 +312,7 @@ function keel_malware_checksums( $type, $slug, $version ) {
 		}
 	}
 	if ( $out ) {
-		keel_malware_write_json( $name, $out );
+		keel_fscan_write_json( $name, $out );
 	} else {
 		set_transient( $miss, 1, DAY_IN_SECONDS );
 	}
@@ -305,7 +325,7 @@ function keel_malware_checksums( $type, $slug, $version ) {
  * @param array $f Finding.
  * @return string
  */
-function keel_malware_sig( $f ) {
+function keel_fscan_sig( $f ) {
 	$lines = array_map(
 		function ( $line ) {
 			return strtolower( (string) preg_replace( '/\s+/', ' ', trim( (string) $line ) ) );
@@ -322,7 +342,7 @@ function keel_malware_sig( $f ) {
  * @param array $f Finding.
  * @return array [ line => text ].
  */
-function keel_malware_share_lines( $f ) {
+function keel_fscan_share_lines( $f ) {
 	$name = strtolower( basename( (string) ( $f['path'] ?? '' ) ) );
 	if ( ! in_array( $f['kind'] ?? '', array( 'file', 'mu' ), true ) || preg_match( '/^(?:wp-config|\.env|\.htpasswd|auth\.json)|\.(?:ini|env|sql|log|json|ya?ml|key|pem|txt|csv|xml)$/', $name ) ) {
 		return array();
@@ -356,9 +376,10 @@ function keel_malware_share_lines( $f ) {
  * @param array $f Finding.
  * @return array
  */
-function keel_malware_share( $f ) {
+function keel_fscan_share( $f ) {
 	$path = (string) ( $f['path'] ?? '' );
 	return array(
+		'kind'     => (string) ( $f['kind'] ?? '' ),
 		'severity' => (string) ( $f['severity'] ?? '' ),
 		'title'    => (string) ( $f['title'] ?? '' ),
 		'why'      => (string) ( $f['why'] ?? '' ),
@@ -367,8 +388,8 @@ function keel_malware_share( $f ) {
 		'file'     => basename( $path ),
 		'hash'     => (string) ( $f['hash'] ?? '' ),
 		'size'     => (int) ( $f['size'] ?? 0 ),
-		'sig'      => (string) ( $f['sig'] ?? keel_malware_sig( $f ) ),
-		'lines'    => keel_malware_share_lines( $f ),
+		'sig'      => (string) ( $f['sig'] ?? keel_fscan_sig( $f ) ),
+		'lines'    => keel_fscan_share_lines( $f ),
 	);
 }
 
@@ -377,7 +398,7 @@ function keel_malware_share( $f ) {
  *
  * @return array
  */
-function keel_malware_safe_list() {
+function keel_fscan_safe_list() {
 	static $list = null;
 	if ( null === $list ) {
 		$saved = get_option( 'keel_malware_safe', array() );
@@ -392,7 +413,7 @@ function keel_malware_safe_list() {
 /**
  * Download the safe list from keelwp.com (at most twice a day, only while the site talks to the hub).
  */
-function keel_malware_safe_refresh() {
+function keel_fscan_safe_refresh() {
 	if ( get_transient( 'keel_malware_safe_fresh' ) || ( function_exists( 'keel_hub_off' ) && keel_hub_off() ) || ! function_exists( 'keel_telemetry_state' ) || empty( keel_telemetry_state()['enabled'] ) ) {
 		return;
 	}
@@ -416,59 +437,96 @@ function keel_malware_safe_refresh() {
  *
  * @return array
  */
-function keel_malware_rules() {
+function keel_fscan_rules() {
 	static $rules = null;
 	if ( null !== $rules ) {
 		return $rules;
 	}
-	$req   = '\$_(?:GET|POST|REQUEST|COOKIE|SERVER|FILES)\b';
-	$rules = array(
-		// The EICAR antivirus test string (harmless; proves the scanner reads the file).
-		'eicar'              => array( array( 'php', 'js', 'html', 'htaccess', 'ini', 'db' ), '/X5O!P%@AP\[4\\\\PZX54\(P\^\)7CC\)7\}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H\+H\*/', 'high', 'high', __( 'EICAR antivirus test file (harmless, used to test scanners)', 'keel-speed-security' ) ),
-		// PHP backdoors and hidden code.
-		'php_eval_decode'    => array( array( 'php' ), '/\b(?:eval|assert)\s*\(\s*@?\s*(?:base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|rawurldecode|convert_uudecode|hex2bin)\s*\(/i', 'critical', 'high', __( 'Runs hidden (encoded) code', 'keel-speed-security' ) ),
-		'php_exec_input'     => array( array( 'php' ), '/\b(?:eval|assert|system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\(\s*@?\s*(?:stripslashes\s*\(\s*|trim\s*\(\s*|base64_decode\s*\(\s*)?' . $req . '/i', 'critical', 'high', __( 'Runs commands sent by a visitor (backdoor)', 'keel-speed-security' ) ),
-		'php_input_call'     => array( array( 'php' ), '/' . $req . '\s*\[[^\]]{1,60}\]\s*\(\s*@?\s*' . $req . '/i', 'critical', 'high', __( 'Calls a function named by the visitor (backdoor)', 'keel-speed-security' ) ),
-		'php_create_func'    => array( array( 'php' ), '/create_function\s*\([^;]{0,300}' . $req . '/i', 'critical', 'high', __( 'Builds code from visitor input (backdoor)', 'keel-speed-security' ) ),
-		'php_secret_switch'  => array( array( 'php' ), '/if\s*\(\s*(?:!\s*empty|isset)\s*\(\s*' . $req . '\s*\[[^\]]{1,60}\]\s*\)[^{;]{0,120}\)\s*\{?\s*(?:@?eval|@?assert|@?system|wp_set_auth_cookie|wp_set_current_user)\s*\(/i', 'critical', 'high', __( 'Secret switch that logs someone in or runs code', 'keel-speed-security' ) ),
-		'php_shell'          => array( array( 'php' ), '/(?:FilesMan|WSOsetcookie|b374k|r57shell|c99shell|c99_buff_prepare|IndoXploit|AnonymousFox|alfa_?shell|Mini Shell|uname -a.{0,60}safe_mode|\$default_action\s*=\s*[\'"]FilesMan)/i', 'critical', 'high', __( 'Known web shell (gives an attacker full control)', 'keel-speed-security' ) ),
-		'php_wpvcd'          => array( array( 'php' ), '/(?:wp-vcd|class\.wp\.php|\$tmpcontent\s*=\s*@?file_get_contents\s*\(\s*[\'"]https?:)/i', 'critical', 'high', __( 'WP-VCD malware', 'keel-speed-security' ) ),
-		'php_remote_include' => array( array( 'php' ), '/(?:^|[;{}]|<\?php|\?>)\s*@?\s*(?:include|require)(?:_once)?\s*\(?\s*[\'"](?:https?|ftp):\/\//im', 'critical', 'high', __( 'Loads PHP code from another website', 'keel-speed-security' ) ),
-		'php_include_odd'    => array( array( 'php' ), '/\b(?:include|require)(?:_once)?\s*\(?\s*(?:[\'"]|\$\w+\s*\.\s*[\'"])[^\'";]{0,200}\.(?:ico|png|jpe?g|gif|txt|css|svg|bmp)[\'"]\s*\)?\s*;/i', 'high', 'high', __( 'Runs PHP hidden in an image or another file', 'keel-speed-security' ) ),
-		'php_remote_write'   => array( array( 'php' ), '/(?:file_put_contents|fwrite)\s*\([^;]{0,300}(?:file_get_contents|curl_exec|wp_remote_retrieve_body)\s*\(\s*[\'"]https?:/i', 'high', 'medium', __( 'Downloads code from the internet and saves it', 'keel-speed-security' ) ),
-		'php_hidden_func'    => array( array( 'php' ), '/\$\w+\s*=\s*[\'"](?:base64_decode|gzinflate|str_rot13|assert|eval|create_function|shell_exec|passthru)[\'"]\s*;/i', 'high', 'medium', __( 'Hides a dangerous function name in a variable', 'keel-speed-security' ) ),
-		'php_chr_chain'      => array( array( 'php' ), '/(?:chr\s*\(\s*\d{1,3}\s*\)\s*\.\s*){8,}/i', 'high', 'medium', __( 'Builds hidden words letter by letter', 'keel-speed-security' ) ),
-		'php_hex_words'      => array( array( 'php' ), '/(?:\\\\x[0-9a-f]{2}){8,}/i', 'medium', 'low', __( 'Text hidden in hex codes', 'keel-speed-security' ) ),
-		'php_preg_e'         => array( array( 'php' ), '/preg_replace\s*\(\s*[\'"]([^\w\s\\\\])[^\'"]{0,200}\1[a-df-z]*e[a-z]*[\'"]\s*,/i', 'high', 'medium', __( 'Old preg_replace /e trick that runs code', 'keel-speed-security' ) ),
-		'php_goto_maze'      => array( array( 'php' ), '/\bgoto\s+[A-Za-z_]\w*\s*;/', 'high', 'medium', __( 'Scrambled code (a maze of goto jumps)', 'keel-speed-security' ), array( 'min' => 40 ) ),
-		'php_long_blob'      => array( array( 'php' ), '/[\'"][A-Za-z0-9+\/=]{2000,}[\'"]/', 'medium', 'low', __( 'Very long block of encoded text', 'keel-speed-security' ), array( 'also' => '/\b(?:base64_decode|gzinflate|gzuncompress|str_rot13|eval)\s*\(/i' ) ),
-		'php_eval_var'       => array( array( 'php' ), '/\beval\s*\(\s*\$[A-Za-z_]\w*(?:\s*\[[^\]]+\])?\s*\)/', 'medium', 'low', __( 'Runs code stored in a variable', 'keel-speed-security' ) ),
-		'php_hide_user'      => array( array( 'php' ), '/pre_user_query[^;]{0,400}(?:user_login|ID)\s*(?:!=|<>|NOT\s+IN)/i', 'high', 'medium', __( 'Hides a user from the Users list', 'keel-speed-security' ) ),
-		'php_make_admin'     => array( array( 'php' ), '/(?:wp_create_user|wp_insert_user)\s*\([^;]{0,400}[\'"]administrator[\'"]/i', 'medium', 'low', __( 'Creates an administrator account', 'keel-speed-security' ), array( 'also' => '/' . $req . '/' ) ),
-		'php_uploader'       => array( array( 'php' ), '/move_uploaded_file\s*\(\s*\$_FILES/i', 'low', 'low', __( 'Accepts file uploads directly', 'keel-speed-security' ) ),
-
-		// JavaScript, in files and in the database.
-		'js_eval_decode'     => array( array( 'js', 'php', 'html', 'db' ), '/\beval\s*\(\s*(?:atob|unescape|decodeURIComponent|String\.fromCharCode)\s*\(/i', 'high', 'high', __( 'Runs hidden JavaScript', 'keel-speed-security' ) ),
-		'js_write_decode'    => array( array( 'js', 'php', 'html', 'db' ), '/document\.write\s*\(\s*(?:unescape|atob|String\.fromCharCode)\s*\(/i', 'high', 'high', __( 'Writes hidden code into the page', 'keel-speed-security' ) ),
-		'js_charcodes'       => array( array( 'js', 'php', 'html', 'db' ), '/String\.fromCharCode\s*\(\s*(?:\d{2,3}\s*,\s*){40,}/i', 'high', 'medium', __( 'JavaScript hidden as numbers', 'keel-speed-security' ) ),
-		'js_hidden_iframe'   => array( array( 'php', 'html', 'db' ), '/<iframe[^>]{0,400}(?:\bwidth\s*=\s*["\']?[01]["\'\s>]|\bheight\s*=\s*["\']?[01]["\'\s>]|visibility\s*:\s*hidden|display\s*:\s*none)/i', 'high', 'medium', __( 'Invisible iframe (loads another site in secret)', 'keel-speed-security' ) ),
-		'js_search_redirect' => array( array( 'js', 'php', 'html', 'db' ), '/document\.referrer[^\n]{0,300}(?:google|bing|yahoo|duckduckgo|facebook)|(?:google|bing|yahoo)[^\n]{0,300}document\.referrer/i', 'high', 'medium', __( 'Sends visitors from search engines to another site', 'keel-speed-security' ), array( 'also' => '/(?:window|document|top|self)\.location(?:\.href)?\s*=|location\.replace\s*\(/i' ) ),
-		'js_skimmer'         => array( array( 'js', 'php', 'html', 'db' ), '/(?:cc_?number|card_?number|cardnumber|ccnum|cc-number|billing_card|card_?cvc|cvv2?\b|exp(?:iry|iration)_?date)/i', 'high', 'medium', __( 'Possible card skimmer: reads card fields and sends them away', 'keel-speed-security' ), array( 'also' => '/(?:new\s+WebSocket\s*\(|navigator\.sendBeacon\s*\(|new\s+Image\s*\(\s*\)\s*\.src\s*=|\batob\s*\(\s*[\'"][A-Za-z0-9+\/=]{24,})/i' ) ),
-		'js_miner'           => array( array( 'js', 'php', 'html', 'db' ), '/(?:coinhive|CoinHive\.Anonymous|coin-hive\.com|cryptonight|minero\.cc|webminepool|crypto-loot|jsecoin)/i', 'high', 'high', __( 'Crypto miner (uses visitors\' computers)', 'keel-speed-security' ) ),
-		'js_scrambled'       => array( array( 'js', 'php', 'html', 'db' ), '/var\s+_0x[a-f0-9]{4,6}\s*=\s*\[/i', 'medium', 'low', __( 'Scrambled JavaScript (often malware, sometimes a protected script)', 'keel-speed-security' ) ),
-
-		// SEO spam.
-		'spam_hidden_links'  => array( array( 'php', 'html', 'db' ), '/style\s*=\s*["\'][^"\']{0,200}(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:left|top)\s*:\s*-\d{3,}px|font-size\s*:\s*0(?:px)?\s*[;"\'])[^"\']{0,200}["\'][^>]{0,200}>\s*(?:<[^>]{0,200}>\s*){0,3}<a\s[^>]{0,300}href\s*=\s*["\']https?:/i', 'high', 'medium', __( 'Hidden links (SEO spam)', 'keel-speed-security' ) ),
-		'spam_words'         => array( array( 'html', 'db' ), '/\b(?:viagra|cialis|levitra|tadalafil|sildenafil|payday\s+loans?|online\s+casino|casino\s+online|slot\s+gacor|judi\s+online|replica\s+(?:watches|handbags)|cheap\s+(?:jerseys|oakleys?))\b/i', 'medium', 'medium', __( 'Spam words (pharma, casino, replicas)', 'keel-speed-security' ), array( 'min' => 3 ) ),
-
-		// Server configuration.
-		'ht_prepend'         => array( array( 'htaccess' ), '/php_value\s+auto_(?:prepend|append)_file/i', 'high', 'high', __( 'Loads a PHP file before every page', 'keel-speed-security' ) ),
-		'ht_image_php'       => array( array( 'htaccess' ), '/(?:AddHandler|AddType|SetHandler)[^\n]*(?:x-httpd-php|application\/x-httpd|php\d?-script)[^\n]*\.(?:jpe?g|png|gif|ico|txt|css|svg)\b/i', 'high', 'high', __( 'Lets images run as PHP', 'keel-speed-security' ) ),
-		'ht_redirect'        => array( array( 'htaccess' ), '/RewriteCond\s+%\{HTTP_(?:REFERER|USER_AGENT)\}[^\n]*(?:google|bing|yahoo|android|iphone|mobile)[^\n]*\n(?:\s*RewriteCond[^\n]*\n){0,6}\s*RewriteRule[^\n]*https?:\/\//i', 'high', 'medium', __( 'Sends search or phone visitors to another site', 'keel-speed-security' ) ),
-		'ht_error_remote'    => array( array( 'htaccess' ), '/ErrorDocument\s+\d{3}\s+https?:\/\//i', 'medium', 'medium', __( 'Error pages point to another website', 'keel-speed-security' ) ),
-		'ini_prepend'        => array( array( 'ini' ), '/auto_(?:prepend|append)_file\s*=\s*\S+/i', 'high', 'high', __( 'Loads a PHP file before every page', 'keel-speed-security' ) ),
-	);
+	$titles = keel_fscan_rule_titles();
+	$rules  = array();
+	foreach ( keel_fscan_data()['rules'] as $id => $rule ) {
+		$rules[ $id ] = array( $rule['kinds'], $rule['pattern'], $rule['severity'], $rule['confidence'], $titles[ $id ] ?? $id, array_intersect_key( $rule, array( 'min' => 1, 'also' => 1 ) ) );
+	}
 	return $rules;
+}
+
+/**
+ * What each rule means, in plain words.
+ *
+ * @return array Rule => text.
+ */
+function keel_fscan_rule_titles() {
+	return array(
+		'eicar' => __( 'EICAR antivirus test file (harmless, used to test scanners)', 'keel-speed-security' ),
+		'php_eval_decode' => __( 'Runs hidden (encoded) code', 'keel-speed-security' ),
+		'php_exec_input' => __( 'Runs commands sent by a visitor (backdoor)', 'keel-speed-security' ),
+		'php_input_call' => __( 'Calls a function named by the visitor (backdoor)', 'keel-speed-security' ),
+		'php_create_func' => __( 'Builds code from visitor input (backdoor)', 'keel-speed-security' ),
+		'php_secret_switch' => __( 'Secret switch that logs someone in or runs code', 'keel-speed-security' ),
+		'php_shell' => __( 'Known web shell (gives an attacker full control)', 'keel-speed-security' ),
+		'php_wpvcd' => __( 'WP-VCD malware', 'keel-speed-security' ),
+		'php_remote_include' => __( 'Loads PHP code from another website', 'keel-speed-security' ),
+		'php_include_odd' => __( 'Runs PHP hidden in an image or another file', 'keel-speed-security' ),
+		'php_remote_write' => __( 'Downloads code from the internet and saves it', 'keel-speed-security' ),
+		'php_hidden_func' => __( 'Hides a dangerous function name in a variable', 'keel-speed-security' ),
+		'php_chr_chain' => __( 'Builds hidden words letter by letter', 'keel-speed-security' ),
+		'php_hex_words' => __( 'Text hidden in hex codes', 'keel-speed-security' ),
+		'php_preg_e' => __( 'Old preg_replace /e trick that runs code', 'keel-speed-security' ),
+		'php_goto_maze' => __( 'Scrambled code (a maze of goto jumps)', 'keel-speed-security' ),
+		'php_long_blob' => __( 'Very long block of encoded text', 'keel-speed-security' ),
+		'php_eval_var' => __( 'Runs code stored in a variable', 'keel-speed-security' ),
+		'php_hide_user' => __( 'Hides a user from the Users list', 'keel-speed-security' ),
+		'php_make_admin' => __( 'Creates an administrator account', 'keel-speed-security' ),
+		'php_uploader' => __( 'Accepts file uploads directly', 'keel-speed-security' ),
+		'js_eval_decode' => __( 'Runs hidden JavaScript', 'keel-speed-security' ),
+		'js_write_decode' => __( 'Writes hidden code into the page', 'keel-speed-security' ),
+		'js_charcodes' => __( 'JavaScript hidden as numbers', 'keel-speed-security' ),
+		'js_hidden_iframe' => __( 'Invisible iframe (loads another site in secret)', 'keel-speed-security' ),
+		'js_search_redirect' => __( 'Sends visitors from search engines to another site', 'keel-speed-security' ),
+		'js_skimmer' => __( 'Possible card skimmer: reads card fields and sends them away', 'keel-speed-security' ),
+		'js_miner' => __( 'Crypto miner (uses visitors\' computers)', 'keel-speed-security' ),
+		'js_scrambled' => __( 'Scrambled JavaScript (often malware, sometimes a protected script)', 'keel-speed-security' ),
+		'spam_hidden_links' => __( 'Hidden links (SEO spam)', 'keel-speed-security' ),
+		'spam_words' => __( 'Spam words (pharma, casino, replicas)', 'keel-speed-security' ),
+		'ht_prepend' => __( 'Loads a PHP file before every page', 'keel-speed-security' ),
+		'ht_image_php' => __( 'Lets images run as PHP', 'keel-speed-security' ),
+		'ht_redirect' => __( 'Sends search or phone visitors to another site', 'keel-speed-security' ),
+		'ht_error_remote' => __( 'Error pages point to another website', 'keel-speed-security' ),
+		'ini_prepend' => __( 'Loads a PHP file before every page', 'keel-speed-security' ),
+	);
+}
+
+/**
+ * The detection patterns (data/scan-rules.json). They must be exactly as released: a scan without
+ * them, or with changed ones, would miss things and still say "nothing found".
+ *
+ * @return array
+ * @throws RuntimeException When the file is missing or was changed.
+ */
+function keel_fscan_data() {
+	static $data = null;
+	if ( null === $data ) {
+		$text = (string) keel_read_file( KEEL_DIR . '/data/scan-rules.json' );
+		$json = hash_equals( KEEL_SCAN_RULES_SHA256, hash( 'sha256', $text ) ) ? json_decode( $text, true ) : null;
+		if ( ! is_array( $json ) || empty( $json['rules'] ) ) {
+			throw new RuntimeException( esc_html__( 'The detection rules (data/scan-rules.json) are missing or were changed. Install Keel again, then scan.', 'keel-speed-security' ) );
+		}
+		$data = $json;
+	}
+	return $data;
+}
+
+/**
+ * Whether the detection rules can be used.
+ *
+ * @return bool
+ */
+function keel_fscan_ready() {
+	try {
+		return (bool) keel_fscan_data();
+	} catch ( RuntimeException $e ) {
+		return false;
+	}
 }
 
 /**
@@ -478,12 +536,12 @@ function keel_malware_rules() {
  * @param string $kind Php | js | html | htaccess | ini | db.
  * @return array [ { rule, title, severity, confidence, lines[] } ].
  */
-function keel_malware_match( $content, $kind ) {
+function keel_fscan_match( $content, $kind ) {
 	$hits = array();
 	if ( '' === $content ) {
 		return $hits;
 	}
-	foreach ( keel_malware_rules() as $id => $rule ) {
+	foreach ( keel_fscan_rules() as $id => $rule ) {
 		if ( ! in_array( $kind, $rule[0], true ) ) {
 			continue;
 		}
@@ -510,7 +568,7 @@ function keel_malware_match( $content, $kind ) {
  * @param string $severity Severity.
  * @return int
  */
-function keel_malware_rank( $severity ) {
+function keel_fscan_rank( $severity ) {
 	$order = array( 'info' => 0, 'low' => 1, 'medium' => 2, 'high' => 3, 'critical' => 4 );
 	return $order[ $severity ] ?? 0;
 }
@@ -520,7 +578,7 @@ function keel_malware_rank( $severity ) {
  *
  * @return string
  */
-function keel_malware_style_origin() {
+function keel_fscan_style_origin() {
 	$parts = wp_parse_url( KEEL_URI );
 	if ( empty( $parts['host'] ) ) {
 		return "'self'";
@@ -533,7 +591,7 @@ function keel_malware_style_origin() {
  *
  * @return array
  */
-function keel_malware_labels() {
+function keel_fscan_labels() {
 	return array(
 		'critical' => __( 'Critical', 'keel-speed-security' ),
 		'high'     => __( 'High', 'keel-speed-security' ),
@@ -550,7 +608,7 @@ function keel_malware_labels() {
  * @param int[]  $lines Line numbers.
  * @return array [ line => text ].
  */
-function keel_malware_evidence( $content, $lines ) {
+function keel_fscan_evidence( $content, $lines ) {
 	$all = explode( "\n", $content );
 	$out = array();
 	foreach ( array_slice( $lines, 0, 4 ) as $n ) {
@@ -570,8 +628,8 @@ function keel_malware_evidence( $content, $lines ) {
  *
  * @return array
  */
-function keel_malware_state() {
-	return (array) get_option( KEEL_MALWARE_STATE, array() );
+function keel_fscan_state() {
+	return (array) get_option( KEEL_FSCAN_STATE, array() );
 }
 
 /**
@@ -579,8 +637,8 @@ function keel_malware_state() {
  *
  * @param array $state State.
  */
-function keel_malware_save_state( $state ) {
-	update_option( KEEL_MALWARE_STATE, $state, false );
+function keel_fscan_save_state( $state ) {
+	update_option( KEEL_FSCAN_STATE, $state, false );
 }
 
 /**
@@ -588,8 +646,8 @@ function keel_malware_save_state( $state ) {
  *
  * @return bool
  */
-function keel_malware_busy() {
-	return in_array( keel_malware_state()['status'] ?? '', array( 'running', 'paused' ), true );
+function keel_fscan_busy() {
+	return in_array( keel_fscan_state()['status'] ?? '', array( 'running', 'paused' ), true );
 }
 
 /**
@@ -598,13 +656,13 @@ function keel_malware_busy() {
  * @param string $by Manual | schedule.
  * @return array State.
  */
-function keel_malware_start( $by = 'manual', $wide = null ) {
-	$old = keel_malware_state();
+function keel_fscan_start( $by = 'manual', $wide = null ) {
+	$old = keel_fscan_state();
 	if ( in_array( $old['status'] ?? '', array( 'running', 'paused' ), true ) ) {
 		return $old;
 	}
-	keel_malware_safe_refresh();
-	$roots = keel_malware_roots( $wide );
+	keel_fscan_safe_refresh();
+	$roots = keel_fscan_roots( $wide );
 	$state = array(
 		'id'       => time(),
 		'status'   => 'running',
@@ -620,15 +678,15 @@ function keel_malware_start( $by = 'manual', $wide = null ) {
 		'files'    => 0,
 		'bytes'    => 0,
 		'step'     => 0,
-		'roots'    => array_map( 'keel_malware_rel_root', $roots ),
-		'coverage' => array( 'large' => array(), 'unreadable' => 0, 'no_checksums' => array(), 'excluded' => keel_malware_excluded(), 'skipped_dirs' => array() ),
+		'roots'    => array_map( 'keel_fscan_rel_root', $roots ),
+		'coverage' => array( 'large' => array(), 'unreadable' => 0, 'no_checksums' => array(), 'excluded' => keel_fscan_excluded(), 'skipped_dirs' => array() ),
 		'found'    => array(),
 	);
 	// The file list grows while listing; start empty.
-	keel_filesystem()->put_contents( keel_malware_dir() . '/list.txt', '' );
-	keel_malware_write_json( 'found.json', array() );
-	keel_malware_save_state( $state );
-	keel_malware_kick();
+	keel_filesystem()->put_contents( keel_fscan_dir() . '/list.txt', '' );
+	keel_fscan_write_json( 'found.json', array() );
+	keel_fscan_save_state( $state );
+	keel_fscan_kick();
 	return $state;
 }
 
@@ -638,8 +696,8 @@ function keel_malware_start( $by = 'manual', $wide = null ) {
  * @param string $dir Folder.
  * @return string
  */
-function keel_malware_rel_root( $dir ) {
-	return $dir === keel_malware_account_root() ? $dir . ' ' . __( '(the whole hosting account)', 'keel-speed-security' ) : $dir;
+function keel_fscan_rel_root( $dir ) {
+	return $dir === keel_fscan_account_root() ? $dir . ' ' . __( '(the whole hosting account)', 'keel-speed-security' ) : $dir;
 }
 
 /**
@@ -647,11 +705,11 @@ function keel_malware_rel_root( $dir ) {
  *
  * @return string[]
  */
-function keel_malware_roots( $wide = null ) {
+function keel_fscan_roots( $wide = null ) {
 	$abs     = wp_normalize_path( untrailingslashit( keel_wp_dir() ) );
 	$content = wp_normalize_path( keel_content_dir() );
 	$wide    = null === $wide ? 'account' === keel_setting( 'malware_scope' ) : (bool) $wide;
-	$account = $wide ? keel_malware_account_root() : '';
+	$account = $wide ? keel_fscan_account_root() : '';
 	if ( $account ) {
 		// The whole account; wp-content is listed on its own only when it lives outside it.
 		return 0 === strpos( $content . '/', $account . '/' ) ? array( $account ) : array( $account, $content );
@@ -662,12 +720,12 @@ function keel_malware_roots( $wide = null ) {
 /**
  * Absolute path of a stored relative path.
  *
- * @param string $rel Relative path (from keel_malware_rel()).
+ * @param string $rel Relative path (from keel_fscan_rel()).
  * @return string
  */
-function keel_malware_abs( $rel ) {
-	if ( 0 === strpos( $rel, '~/' ) && keel_malware_account_root() ) {
-		return keel_malware_account_root() . '/' . substr( $rel, 2 );
+function keel_fscan_abs( $rel ) {
+	if ( 0 === strpos( $rel, '~/' ) && keel_fscan_account_root() ) {
+		return keel_fscan_account_root() . '/' . substr( $rel, 2 );
 	}
 	$abs     = wp_normalize_path( keel_wp_dir() );
 	$content = wp_normalize_path( keel_content_dir() );
@@ -680,16 +738,16 @@ function keel_malware_abs( $rel ) {
 /**
  * Make sure the background runner will continue the scan.
  */
-function keel_malware_kick() {
-	if ( ! wp_next_scheduled( KEEL_MALWARE_BG ) ) {
-		wp_schedule_single_event( time() + 60, KEEL_MALWARE_BG );
+function keel_fscan_kick() {
+	if ( ! wp_next_scheduled( KEEL_FSCAN_BG ) ) {
+		wp_schedule_single_event( time() + 60, KEEL_FSCAN_BG );
 	}
 }
 
 add_action(
-	KEEL_MALWARE_BG,
+	KEEL_FSCAN_BG,
 	function () {
-		$state = keel_malware_state();
+		$state = keel_fscan_state();
 		if ( 'running' !== ( $state['status'] ?? '' ) ) {
 			return;
 		}
@@ -697,11 +755,11 @@ add_action(
 		if ( time() - (int) ( $state['step'] ?? 0 ) > 45 ) {
 			$end = time() + 25;
 			do {
-				$state = keel_malware_step();
+				$state = keel_fscan_step();
 			} while ( 'running' === ( $state['status'] ?? '' ) && time() < $end );
 		}
-		if ( 'running' === ( keel_malware_state()['status'] ?? '' ) ) {
-			keel_malware_kick();
+		if ( 'running' === ( keel_fscan_state()['status'] ?? '' ) ) {
+			keel_fscan_kick();
 		}
 	}
 );
@@ -711,7 +769,7 @@ add_action(
  *
  * @return string[]
  */
-function keel_malware_excluded() {
+function keel_fscan_excluded() {
 	$list = preg_split( '/[\r\n]+/', (string) keel_setting( 'malware_exclude' ) );
 	return array_values( array_filter( array_map( function ( $p ) { return trim( wp_normalize_path( (string) $p ), '/ ' ); }, (array) $list ) ) );
 }
@@ -721,8 +779,8 @@ function keel_malware_excluded() {
  *
  * @return array State.
  */
-function keel_malware_step( $budget = 0 ) {
-	$state = keel_malware_state();
+function keel_fscan_step( $budget = 0 ) {
+	$state = keel_fscan_state();
 	if ( 'running' !== ( $state['status'] ?? '' ) ) {
 		return $state;
 	}
@@ -736,28 +794,29 @@ function keel_malware_step( $budget = 0 ) {
 	$budget = $budget ? $budget : max( 3, min( 25, (int) keel_setting( 'malware_batch' ) ) );
 	$end    = microtime( true ) + $budget;
 	$GLOBALS['keel_malware_recent'] = array();
-	$found  = keel_malware_read_json( 'found.json' );
+	$found  = keel_fscan_read_json( 'found.json' );
 
 	try {
+		keel_fscan_data(); // Stops here when the rules cannot be trusted.
 		while ( microtime( true ) < $end && 'running' === $state['status'] ) {
 			switch ( $state['phase'] ) {
 				case 'list':
-					keel_malware_phase_list( $state, $end );
+					keel_fscan_phase_list( $state, $end );
 					break;
 				case 'checksums':
-					keel_malware_phase_checksums( $state, $end );
+					keel_fscan_phase_checksums( $state, $end );
 					break;
 				case 'files':
-					keel_malware_phase_files( $state, $found, $end );
+					keel_fscan_phase_files( $state, $found, $end );
 					break;
 				case 'database':
-					keel_malware_phase_database( $state, $found, $end );
+					keel_fscan_phase_database( $state, $found, $end );
 					break;
 				case 'system':
-					keel_malware_phase_system( $state, $found );
+					keel_fscan_phase_system( $state, $found );
 					break;
 				default:
-					keel_malware_finish( $state, $found );
+					keel_fscan_finish( $state, $found );
 					break 2;
 			}
 		}
@@ -770,11 +829,11 @@ function keel_malware_step( $budget = 0 ) {
 	if ( ! empty( $GLOBALS['keel_malware_recent'] ) ) {
 		$state['recent'] = array_slice( $GLOBALS['keel_malware_recent'], -14 );
 	}
-	$state['threats'] = count( array_filter( $found, function ( $f ) { return keel_malware_rank( $f['severity'] ) >= 3; } ) );
+	$state['threats'] = count( array_filter( $found, function ( $f ) { return keel_fscan_rank( $f['severity'] ) >= 3; } ) );
 	if ( 'done' !== $state['status'] ) {
-		keel_malware_write_json( 'found.json', $found );
+		keel_fscan_write_json( 'found.json', $found );
 	}
-	keel_malware_save_state( $state );
+	keel_fscan_save_state( $state );
 	delete_transient( 'keel_malware_lock' );
 	return $state;
 }
@@ -786,22 +845,22 @@ function keel_malware_step( $budget = 0 ) {
  * @param array  $skip Excluded relative paths.
  * @return string Reason, '' = scan it.
  */
-function keel_malware_skip_dir( $dir, $skip ) {
+function keel_fscan_skip_dir( $dir, $skip ) {
 	$name = basename( $dir );
 	if ( in_array( $name, array( '.git', '.svn', '.hg', 'node_modules' ), true ) ) {
 		return $name;
 	}
-	$account = keel_malware_account_root();
+	$account = keel_fscan_account_root();
 	if ( $account && dirname( $dir ) === $account && in_array( $name, array( 'mail', 'Maildir', '.trash', 'virtfs', '.cpanel', '.cagefs', 'logs', 'access-logs', '.spamassassin', 'etc', 'ssl', '.ssh', '.gnupg' ), true ) ) {
 		return 'account';
 	}
-	$rel = keel_malware_rel( $dir );
+	$rel = keel_fscan_rel( $dir );
 	foreach ( $skip as $path ) {
 		if ( $rel === $path || 0 === strpos( $rel . '/', $path . '/' ) ) {
 			return 'excluded';
 		}
 	}
-	$own = wp_normalize_path( keel_malware_dir() );
+	$own = wp_normalize_path( keel_fscan_dir() );
 	if ( $dir === $own ) {
 		return 'keel-speed-security';
 	}
@@ -818,14 +877,14 @@ function keel_malware_skip_dir( $dir, $skip ) {
  * @param array $state State (by reference).
  * @param float $end Deadline.
  */
-function keel_malware_phase_list( &$state, $end ) {
-	$skip  = keel_malware_excluded();
-	$list  = keel_malware_dir() . '/list.txt';
+function keel_fscan_phase_list( &$state, $end ) {
+	$skip  = keel_fscan_excluded();
+	$list  = keel_fscan_dir() . '/list.txt';
 	$lines = '';
 	$seen  = 0;
 	while ( $state['stack'] && microtime( true ) < $end ) {
 		$dir     = array_pop( $state['stack'] );
-		$GLOBALS['keel_malware_recent'][] = keel_malware_rel( $dir ) . '/';
+		$GLOBALS['keel_malware_recent'][] = keel_fscan_rel( $dir ) . '/';
 		$entries = @scandir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable folders are counted below.
 		if ( false === $entries ) {
 			++$state['coverage']['unreadable'];
@@ -840,11 +899,11 @@ function keel_malware_phase_list( &$state, $end ) {
 				continue;
 			}
 			if ( is_dir( $path ) ) {
-				$why = keel_malware_skip_dir( $path, $skip );
+				$why = keel_fscan_skip_dir( $path, $skip );
 				if ( '' === $why ) {
 					$state['stack'][] = $path;
 				} elseif ( 'excluded' === $why && count( $state['coverage']['skipped_dirs'] ) < 50 ) {
-					$state['coverage']['skipped_dirs'][] = keel_malware_rel( $path );
+					$state['coverage']['skipped_dirs'][] = keel_fscan_rel( $path );
 				}
 				continue;
 			}
@@ -867,7 +926,7 @@ function keel_malware_phase_list( &$state, $end ) {
  * @param array $state State (by reference).
  * @param float $end Deadline.
  */
-function keel_malware_phase_checksums( &$state, $end ) {
+function keel_fscan_phase_checksums( &$state, $end ) {
 	if ( ! isset( $state['core_done'] ) ) {
 		require_once ABSPATH . 'wp-admin/includes/update.php';
 		global $wp_version;
@@ -875,7 +934,7 @@ function keel_malware_phase_checksums( &$state, $end ) {
 		if ( ! is_array( $sums ) && 'en_US' !== get_locale() ) {
 			$sums = get_core_checksums( $wp_version, 'en_US' );
 		}
-		keel_malware_write_json( 'core.json', is_array( $sums ) ? $sums : array() );
+		keel_fscan_write_json( 'core.json', is_array( $sums ) ? $sums : array() );
 		if ( ! is_array( $sums ) ) {
 			$state['coverage']['no_checksums'][] = 'WordPress ' . $wp_version;
 		}
@@ -906,7 +965,7 @@ function keel_malware_phase_checksums( &$state, $end ) {
 			foreach ( $files as $path => $hashes ) {
 				$sums[ $path ] = array_values( (array) ( $hashes['sha256'] ?? array() ) );
 			}
-			keel_malware_write_json( 'sums-' . sanitize_file_name( $slug ) . '.json', $sums );
+			keel_fscan_write_json( 'sums-' . sanitize_file_name( $slug ) . '.json', $sums );
 			$state['plugins'][ $slug ]['sums'] = 1;
 		} else {
 			$state['plugins'][ $slug ]['sums'] = 0;
@@ -922,16 +981,16 @@ function keel_malware_phase_checksums( &$state, $end ) {
  * @param string $rel Relative path.
  * @return array
  */
-function keel_malware_where( $rel ) {
+function keel_fscan_where( $rel ) {
 	static $bases = null;
 	if ( null === $bases ) {
 		$bases = array(
-			'content' => trim( keel_malware_rel( keel_content_dir() ), '/' ),
+			'content' => trim( keel_fscan_rel( keel_content_dir() ), '/' ),
 			'areas'   => array(
-				'plugins' => trim( keel_malware_rel( keel_plugins_dir() ), '/' ),
-				'mu'      => trim( keel_malware_rel( keel_mu_plugins_dir() ), '/' ),
-				'themes'  => trim( keel_malware_rel( get_theme_root() ), '/' ),
-				'uploads' => trim( keel_malware_rel( function_exists( 'keel_uploads_base' ) ? keel_uploads_base() : wp_get_upload_dir()['basedir'] ), '/' ),
+				'plugins' => trim( keel_fscan_rel( keel_plugins_dir() ), '/' ),
+				'mu'      => trim( keel_fscan_rel( keel_mu_plugins_dir() ), '/' ),
+				'themes'  => trim( keel_fscan_rel( get_theme_root() ), '/' ),
+				'uploads' => trim( keel_fscan_rel( function_exists( 'keel_uploads_base' ) ? keel_uploads_base() : wp_get_upload_dir()['basedir'] ), '/' ),
 			),
 		);
 	}
@@ -959,7 +1018,7 @@ function keel_malware_where( $rel ) {
  * @param string $name File name.
  * @return string
  */
-function keel_malware_kind( $name ) {
+function keel_fscan_kind( $name ) {
 	$name = strtolower( $name );
 	if ( '.htaccess' === $name ) {
 		return 'htaccess';
@@ -987,8 +1046,8 @@ function keel_malware_kind( $name ) {
  * @param array $found Findings (by reference).
  * @param float $end Deadline.
  */
-function keel_malware_phase_files( &$state, &$found, $end ) {
-	$list = keel_malware_dir() . '/list.txt';
+function keel_fscan_phase_files( &$state, &$found, $end ) {
+	$list = keel_fscan_dir() . '/list.txt';
 	$fh   = fopen( $list, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- reading our own list line by line.
 	if ( ! $fh ) {
 		throw new RuntimeException( 'The file list could not be read.' );
@@ -1013,57 +1072,57 @@ function keel_malware_phase_files( &$state, &$found, $end ) {
 		if ( '' === $path || ! is_file( $path ) ) {
 			continue;
 		}
-		if ( false !== strpos( $path, '/cache/' ) && 'php' !== keel_malware_kind( basename( $path ) ) ) {
+		if ( false !== strpos( $path, '/cache/' ) && 'php' !== keel_fscan_kind( basename( $path ) ) ) {
 			continue;
 		}
 		++$state['files'];
-		$rel   = keel_malware_rel( $path );
+		$rel   = keel_fscan_rel( $path );
 		$GLOBALS['keel_malware_recent'][] = $rel;
 		if ( count( $GLOBALS['keel_malware_recent'] ) > 40 ) {
 			array_shift( $GLOBALS['keel_malware_recent'] );
 		}
-		$where = keel_malware_where( $rel );
+		$where = keel_fscan_where( $rel );
 		$name  = basename( $path );
-		$kind  = keel_malware_kind( $name );
+		$kind  = keel_fscan_kind( $name );
 		$size  = (int) @filesize( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 		$ext   = strtolower( pathinfo( $name, PATHINFO_EXTENSION ) );
 
 		// Official files: a match means nothing to read.
 		if ( 'core' === $where['area'] || ( 'root' === $where['area'] && 'wp-config.php' !== $name && 'php' === $kind ) ) {
 			if ( null === $core ) {
-				$core = keel_malware_read_json( 'core.json' );
+				$core = keel_fscan_read_json( 'core.json' );
 			}
 			if ( $core && isset( $core[ $rel ] ) ) {
 				if ( @md5_file( $path ) === $core[ $rel ] ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 					continue;
 				}
-				keel_malware_add_file( $found, $path, $rel, $where, 'modified', 'core', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'modified', 'core', $kind, $max );
 				continue;
 			}
 			if ( $core && 'core' === $where['area'] && 'php' === $kind ) {
-				keel_malware_add_file( $found, $path, $rel, $where, 'unknown_core', '', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'unknown_core', '', $kind, $max );
 				continue;
 			}
 			if ( $core && 'root' === $where['area'] ) {
-				keel_malware_add_file( $found, $path, $rel, $where, 'unknown_root', '', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'unknown_root', '', $kind, $max );
 				continue;
 			}
 		}
 		// The "Silence is golden" files WordPress ships inside wp-content.
 		if ( 'index.php' === $name && preg_match( '#^wp-content/(?:plugins/|themes/)?index\.php$#', $rel ) ) {
 			if ( null === $core ) {
-				$core = keel_malware_read_json( 'core.json' );
+				$core = keel_fscan_read_json( 'core.json' );
 			}
 			if ( isset( $core[ $rel ] ) ) {
 				if ( @md5_file( $path ) === $core[ $rel ] ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 					continue;
 				}
-				keel_malware_add_file( $found, $path, $rel, $where, 'modified', 'core', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'modified', 'core', $kind, $max );
 				continue;
 			}
 		}
 		// Keel's own plugins and theme: the checksums.json they ship with.
-		$manifest = keel_malware_manifest( $where );
+		$manifest = keel_fscan_manifest( $where );
 		if ( null !== $manifest ) {
 			if ( 'checksums.json' === $where['sub'] ) {
 				continue;
@@ -1073,43 +1132,43 @@ function keel_malware_phase_files( &$state, &$found, $end ) {
 				if ( @hash_file( 'sha256', $path ) === $shipped ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 					continue;
 				}
-				keel_malware_add_file( $found, $path, $rel, $where, 'modified', 'keel-speed-security', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'modified', 'keel-speed-security', $kind, $max );
 				continue;
 			}
 			if ( 'php' === $kind ) {
-				keel_malware_add_file( $found, $path, $rel, $where, 'unknown_plugin', '', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'unknown_plugin', '', $kind, $max );
 				continue;
 			}
 		}
 		if ( 'plugins' === $where['area'] && '' !== $where['item'] && 1 === ( $state['plugins'][ $where['item'] ]['sums'] ?? 0 ) ) {
 			if ( ! isset( $sums[ $where['item'] ] ) ) {
-				$sums[ $where['item'] ] = keel_malware_read_json( 'sums-' . sanitize_file_name( $where['item'] ) . '.json' );
+				$sums[ $where['item'] ] = keel_fscan_read_json( 'sums-' . sanitize_file_name( $where['item'] ) . '.json' );
 			}
 			$official = $sums[ $where['item'] ][ $where['sub'] ] ?? null;
 			if ( null !== $official ) {
 				if ( in_array( @hash_file( 'sha256', $path ), $official, true ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 					continue;
 				}
-				keel_malware_add_file( $found, $path, $rel, $where, 'modified', 'plugin', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'modified', 'plugin', $kind, $max );
 				continue;
 			}
 			if ( 'php' === $kind ) {
-				keel_malware_add_file( $found, $path, $rel, $where, 'unknown_plugin', '', $kind, $max );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'unknown_plugin', '', $kind, $max );
 				continue;
 			}
 		}
 
 		// Other WordPress sites in the hosting account: unchanged official files need no reading.
-		if ( 'other' === $where['area'] && in_array( $kind, array( 'php', 'js', 'html' ), true ) && keel_malware_other_official( $path, $rel ) ) {
+		if ( 'other' === $where['area'] && in_array( $kind, array( 'php', 'js', 'html' ), true ) && keel_fscan_other_official( $path, $rel ) ) {
 			continue;
 		}
 
 		// PHP where only media belongs, and PHP hidden in images anywhere.
 		$image = in_array( $ext, array( 'jpg', 'jpeg', 'png', 'gif', 'ico', 'webp', 'bmp', 'pdf', 'svg' ), true );
 		if ( $image || ( 'uploads' === $where['area'] && '' === $kind ) ) {
-			$php = keel_malware_php_in_media( $path, $size );
+			$php = keel_fscan_php_in_media( $path, $size );
 			if ( '' !== $php ) {
-				keel_malware_add_file( $found, $path, $rel, $where, 'disguised', '', 'php', $max, 'strong' === $php ? ( $image ? 'critical' : 'high' ) : 'medium' );
+				keel_fscan_add_file( $found, $path, $rel, $where, 'disguised', '', 'php', $max, 'strong' === $php ? ( $image ? 'critical' : 'high' ) : 'medium' );
 				continue;
 			}
 			if ( 'svg' !== $ext ) {
@@ -1120,17 +1179,17 @@ function keel_malware_phase_files( &$state, &$found, $end ) {
 			continue;
 		}
 		if ( 'uploads' === $where['area'] && 'php' === $kind ) {
-			keel_malware_add_file( $found, $path, $rel, $where, 'uploads_php', '', $kind, $max );
+			keel_fscan_add_file( $found, $path, $rel, $where, 'uploads_php', '', $kind, $max );
 			continue;
 		}
 		if ( 'content_root' === $where['area'] && 'php' === $kind && ! in_array( $name, $dropins, true ) && 'index.php' !== $name ) {
-			keel_malware_add_file( $found, $path, $rel, $where, 'unknown_content', '', $kind, $max );
+			keel_fscan_add_file( $found, $path, $rel, $where, 'unknown_content', '', $kind, $max );
 			continue;
 		}
 		// Keel's own files hold the patterns it looks for; only changes count.
-		$is_own = ( 0 === strpos( wp_normalize_path( $path ), $own ) || keel_malware_is_keel( $where ) ) && null === $manifest;
+		$is_own = ( 0 === strpos( wp_normalize_path( $path ), $own ) || keel_fscan_is_keel( $where ) ) && null === $manifest;
 		if ( ! $is_own ) {
-			keel_malware_add_file( $found, $path, $rel, $where, 'rules', '', $kind, $max );
+			keel_fscan_add_file( $found, $path, $rel, $where, 'rules', '', $kind, $max );
 		}
 		// Baseline for code no official checksum covers.
 		if ( in_array( $kind, array( 'php', 'js' ), true ) ) {
@@ -1150,8 +1209,8 @@ function keel_malware_phase_files( &$state, &$found, $end ) {
 	$state['offset'] = ftell( $fh );
 	fclose( $fh ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
 	if ( $next ) {
-		$pending = keel_malware_read_json( 'baseline-next.json' );
-		keel_malware_write_json( 'baseline-next.json', array_merge( $pending, $next ) );
+		$pending = keel_fscan_read_json( 'baseline-next.json' );
+		keel_fscan_write_json( 'baseline-next.json', array_merge( $pending, $next ) );
 	}
 }
 
@@ -1161,14 +1220,14 @@ function keel_malware_phase_files( &$state, &$found, $end ) {
  * @param array  $found Findings (by reference).
  * @param string $path Absolute path.
  * @param string $rel Relative path.
- * @param array  $where From keel_malware_where().
+ * @param array  $where From keel_fscan_where().
  * @param string $why
  * @param string $official Core | plugin | ''.
  * @param string $kind Rules kind.
  * @param int    $max Size limit.
  * @param string $severity Forced severity (disguised).
  */
-function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $kind, $max, $severity = '' ) {
+function keel_fscan_add_file( &$found, $path, $rel, $where, $why, $official, $kind, $max, $severity = '' ) {
 	$size    = (int) @filesize( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 	$content = '';
 	$hits    = array();
@@ -1180,7 +1239,7 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
 			return;
 		}
 		$content = (string) $raw;
-		$hits    = keel_malware_match( $content, $kind ? $kind : 'php' );
+		$hits    = keel_fscan_match( $content, $kind ? $kind : 'php' );
 	}
 	$titles = array(
 		'modified'        => 'core' === $official ? __( 'WordPress core file changed', 'keel-speed-security' ) : ( 'keel-speed-security' === $official ? __( 'Keel file differs from the copy Keel shipped', 'keel-speed-security' ) : __( 'Plugin file differs from the official copy', 'keel-speed-security' ) ),
@@ -1215,7 +1274,7 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
 	if ( 'rules' === $why && ! $hits ) {
 		return;
 	}
-	$evidence = $content ? keel_malware_evidence( $content, array() ) : array();
+	$evidence = $content ? keel_fscan_evidence( $content, array() ) : array();
 	if ( 'disguised' === $why && preg_match( '/<\?(?:php\b|=)[\x20-\x7e\t\r\n]{6,240}/i', $content, $tag ) ) {
 		$evidence = array( '0' => trim( (string) preg_replace( '/\s+/', ' ', $tag[0] ) ) );
 	}
@@ -1225,7 +1284,7 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
 	$titles_hit = array();
 	$high_rules = 0;
 	foreach ( $hits as $hit ) {
-		if ( keel_malware_rank( $hit['severity'] ) > keel_malware_rank( $severity ) ) {
+		if ( keel_fscan_rank( $hit['severity'] ) > keel_fscan_rank( $severity ) ) {
 			$severity = $hit['severity'];
 		}
 		if ( 'high' === $hit['confidence'] ) {
@@ -1243,7 +1302,7 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
 		$title = $titles[ $why ] . ': ' . strtolower( $titles_hit[0] );
 	}
 	sort( $lines );
-	keel_malware_add(
+	keel_fscan_add(
 		$found,
 		array(
 			'kind'       => 'file',
@@ -1258,7 +1317,7 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
 			'title'      => $title,
 			'reasons'    => array_values( array_unique( $titles_hit ) ),
 			'rules'      => wp_list_pluck( $hits, 'rule' ),
-			'evidence'   => $lines && $content && 'disguised' !== $why ? keel_malware_evidence( $content, array_values( array_unique( $lines ) ) ) : $evidence,
+			'evidence'   => $lines && $content && 'disguised' !== $why ? keel_fscan_evidence( $content, array_values( array_unique( $lines ) ) ) : $evidence,
 			'hash'       => (string) @hash_file( 'sha256', $path ), // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			'size'       => $size,
 			'too_big'    => $size > $max,
@@ -1271,8 +1330,8 @@ function keel_malware_add_file( &$found, $path, $rel, $where, $why, $official, $
  *
  * @return array
  */
-function keel_malware_findings() {
-	$all  = (array) get_option( KEEL_MALWARE_FINDINGS, array() );
+function keel_fscan_findings() {
+	$all  = (array) get_option( KEEL_FSCAN_FINDINGS, array() );
 	$keep = array_filter(
 		$all,
 		function ( $f ) {
@@ -1280,10 +1339,10 @@ function keel_malware_findings() {
 		}
 	);
 	foreach ( $keep as $id => $f ) {
-		$keep[ $id ]['fix'] = keel_malware_fix_kind( $f ); // Saved by an older version.
+		$keep[ $id ]['fix'] = keel_fscan_fix_kind( $f ); // Saved by an older version.
 	}
 	if ( count( $keep ) !== count( $all ) ) {
-		update_option( KEEL_MALWARE_FINDINGS, $keep, false );
+		update_option( KEEL_FSCAN_FINDINGS, $keep, false );
 	}
 	return $keep;
 }
@@ -1291,12 +1350,12 @@ function keel_malware_findings() {
 /**
  * The checksums a Keel plugin or theme ships with (checksums.json).
  *
- * @param array $where From keel_malware_where().
+ * @param array $where From keel_fscan_where().
  * @return array|null
  */
-function keel_malware_manifest( $where ) {
+function keel_fscan_manifest( $where ) {
 	static $cache = array();
-	if ( ! keel_malware_is_keel( $where ) ) {
+	if ( ! keel_fscan_is_keel( $where ) ) {
 		return null;
 	}
 	$key = $where['area'] . '/' . $where['item'];
@@ -1312,10 +1371,10 @@ function keel_malware_manifest( $where ) {
 /**
  * Whether a file belongs to Keel itself (the plugins, Keel Hub, the keelwp.com theme).
  *
- * @param array $where From keel_malware_where().
+ * @param array $where From keel_fscan_where().
  * @return bool
  */
-function keel_malware_is_keel( $where ) {
+function keel_fscan_is_keel( $where ) {
 	$own = array(
 		'plugins' => array( 'keel-speed-security', 'keel-pro', 'keel-speed-security', 'keel-hub', 'keel-agency-hub' ),
 		'themes'  => array( 'keel-site' ),
@@ -1324,22 +1383,30 @@ function keel_malware_is_keel( $where ) {
 }
 
 /**
- * Store a finding (keyed, capped at 1000).
+ * Store a finding (keyed, capped at 1000; accounts are always stored).
  *
  * @param array $found Findings (by reference).
  * @param array $finding Finding.
  */
-function keel_malware_add( &$found, $finding ) {
-	if ( count( $found ) >= 1000 ) {
+function keel_fscan_add( &$found, $finding ) {
+	$account = 'user' === $finding['kind'];
+	if ( count( $found ) >= 1000 && ! $account ) {
 		return;
 	}
-	$finding['sig'] = keel_malware_sig( $finding );
-	$safe           = keel_malware_safe_list();
-	if ( ( ! empty( $finding['hash'] ) && isset( $safe['files'][ $finding['hash'] ] ) ) || isset( $safe['sigs'][ $finding['sig'] ] ) ) {
-		return;
+	$finding['sig'] = keel_fscan_sig( $finding );
+	if ( 'file' === $finding['kind'] ) {
+		$safe = keel_fscan_safe_list();
+		if ( ! empty( $finding['hash'] ) && isset( $safe['files'][ $finding['hash'] ] ) ) {
+			return; // Exactly this file.
+		}
+		// Only the same lines: other code in the file can be bad, so never for high or critical
+		// findings, and never without lines (that would match every file of the kind).
+		if ( isset( $safe['sigs'][ $finding['sig'] ] ) && ! empty( $finding['evidence'] ) && ! empty( $finding['rules'] ) && keel_fscan_rank( $finding['severity'] ) < 3 ) {
+			return;
+		}
 	}
 	$finding['id']   = substr( md5( $finding['kind'] . '|' . ( $finding['path'] ?? '' ) . '|' . ( $finding['ref'] ?? '' ) . '|' . implode( ',', (array) ( $finding['rules'] ?? array() ) ) . '|' . ( $finding['why'] ?? '' ) ), 0, 16 );
-	$finding['fix']  = keel_malware_fix_kind( $finding );
+	$finding['fix']  = keel_fscan_fix_kind( $finding );
 	$found[ $finding['id'] ] = $finding;
 }
 
@@ -1348,10 +1415,10 @@ function keel_malware_add( &$found, $finding ) {
  *
  * @return array
  */
-function keel_malware_core_sums() {
+function keel_fscan_core_sums() {
 	static $sums = null;
 	if ( null === $sums ) {
-		$sums = keel_malware_read_json( 'core.json' );
+		$sums = keel_fscan_read_json( 'core.json' );
 	}
 	return $sums;
 }
@@ -1362,8 +1429,8 @@ function keel_malware_core_sums() {
  * @param string $rel Relative path.
  * @return bool
  */
-function keel_malware_is_core_file( $rel ) {
-	return isset( keel_malware_core_sums()[ $rel ] );
+function keel_fscan_is_core_file( $rel ) {
+	return isset( keel_fscan_core_sums()[ $rel ] );
 }
 
 /**
@@ -1372,10 +1439,10 @@ function keel_malware_is_core_file( $rel ) {
  * @param array $f Finding.
  * @return string
  */
-function keel_malware_fix_kind( $f ) {
+function keel_fscan_fix_kind( $f ) {
 	if ( 'file' === $f['kind'] ) {
 		// A file WordPress ships: put the official copy back.
-		if ( keel_malware_is_core_file( (string) $f['path'] ) ) {
+		if ( keel_fscan_is_core_file( (string) $f['path'] ) ) {
 			return 'repair';
 		}
 		if ( 'modified' === ( $f['why'] ?? '' ) ) {
@@ -1403,9 +1470,9 @@ function keel_malware_fix_kind( $f ) {
  * @param array $found Findings (by reference).
  * @param float $end Deadline.
  */
-function keel_malware_phase_database( &$state, &$found, $end ) {
+function keel_fscan_phase_database( &$state, &$found, $end ) {
 	global $wpdb;
-	$like   = array( '<script', '<iframe', 'eval(', 'fromCharCode', 'atob(', 'display:none', 'display: none', 'left:-', 'viagra', 'cialis', 'casino', 'coinhive' );
+	$like   = keel_fscan_data()['database_words'];
 	$tables = array(
 		array( $wpdb->posts, 'ID', 'post_content', "post_status IN ('publish','draft','pending','private','future','inherit')" ),
 		array( $wpdb->options, 'option_id', 'option_value', "option_name NOT LIKE '\\_transient%%' AND option_name NOT LIKE '\\_site\\_transient%%' AND option_name NOT LIKE 'keel\\_%%' AND option_name NOT LIKE 'mp\\_%%' AND option_name <> 'multipurpose_settings'" ),
@@ -1439,7 +1506,7 @@ function keel_malware_phase_database( &$state, &$found, $end ) {
 			if ( is_serialized( $body ) ) {
 				$body = str_replace( '\\"', '"', $body );
 			}
-			$hits = keel_malware_match( $body, 'db' );
+			$hits = keel_fscan_match( $body, 'db' );
 			if ( $t > 0 ) {
 				$hits = array_values( array_filter( $hits, function ( $h ) { return 'high' === $h['confidence'] || 'js_skimmer' === $h['rule']; } ) );
 			}
@@ -1449,7 +1516,7 @@ function keel_malware_phase_database( &$state, &$found, $end ) {
 			$severity = 'info';
 			$lines    = array();
 			foreach ( $hits as $hit ) {
-				if ( keel_malware_rank( $hit['severity'] ) > keel_malware_rank( $severity ) ) {
+				if ( keel_fscan_rank( $hit['severity'] ) > keel_fscan_rank( $severity ) ) {
 					$severity = $hit['severity'];
 				}
 				$lines = array_merge( $lines, $hit['lines'] );
@@ -1463,7 +1530,7 @@ function keel_malware_phase_database( &$state, &$found, $end ) {
 				$label = (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_key FROM {$wpdb->postmeta} WHERE meta_id = %d", (int) $row['id'] ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			}
 			$where_names = array( __( 'Post or page', 'keel-speed-security' ), __( 'Setting (option)', 'keel-speed-security' ), __( 'Post data (meta)', 'keel-speed-security' ), __( 'Comment', 'keel-speed-security' ) );
-			keel_malware_add(
+			keel_fscan_add(
 				$found,
 				array(
 					'kind'       => 'db',
@@ -1477,7 +1544,7 @@ function keel_malware_phase_database( &$state, &$found, $end ) {
 					'title'      => $hits[0]['title'],
 					'reasons'    => array_values( array_unique( wp_list_pluck( $hits, 'title' ) ) ),
 					'rules'      => wp_list_pluck( $hits, 'rule' ),
-					'evidence'   => keel_malware_evidence( $body, array_values( array_unique( $lines ) ) ),
+					'evidence'   => keel_fscan_evidence( $body, array_values( array_unique( $lines ) ) ),
 					'hash'       => md5( $body ),
 					'host'       => $host,
 				)
@@ -1492,7 +1559,7 @@ function keel_malware_phase_database( &$state, &$found, $end ) {
  * @param array $state State (by reference).
  * @param array $found Findings (by reference).
  */
-function keel_malware_phase_system( &$state, &$found ) {
+function keel_fscan_phase_system( &$state, &$found ) {
 	if ( ! function_exists( '_get_dropins' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	}
@@ -1504,11 +1571,11 @@ function keel_malware_phase_system( &$state, &$found ) {
 		foreach ( (array) $hooks as $hook => $events ) {
 			foreach ( (array) $events as $sig => $event ) {
 				$args = wp_json_encode( $event['args'] ?? array(), JSON_UNESCAPED_SLASHES );
-				$bad  = preg_match( '/(?:\beval\b|base64_decode|gzinflate|<\?php|assert\s*\(|https?:\/\/[^"\s]+\.(?:php|txt)\b)/i', (string) $args ) || preg_match( '/(?:eval|base64|shell|backdoor)/i', (string) $hook );
+				$bad  = preg_match( keel_fscan_data()['task_args'], (string) $args ) || preg_match( keel_fscan_data()['task_hook'], (string) $hook );
 				if ( ! $bad ) {
 					continue;
 				}
-				keel_malware_add(
+				keel_fscan_add(
 					$found,
 					array(
 						'kind'       => 'cron',
@@ -1532,10 +1599,10 @@ function keel_malware_phase_system( &$state, &$found ) {
 
 	// Must-use plugins and drop-ins: new ones since the last scan.
 	foreach ( (array) glob( keel_mu_plugins_dir() . '/*.php' ) as $file ) {
-		$rel                  = keel_malware_rel( $file );
+		$rel                  = keel_fscan_rel( $file );
 		$known['mu'][ $rel ]  = 1;
 		if ( ! empty( $previous['time'] ) && empty( $previous['mu'][ $rel ] ) ) {
-			keel_malware_add( $found, array( 'kind' => 'mu', 'ref' => $rel, 'path' => $rel, 'area' => 'mu', 'item' => '', 'severity' => 'medium', 'confidence' => 'low', 'title' => __( 'New must-use plugin (loads on every page, cannot be switched off)', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array( 'mu_new' ), 'evidence' => array(), 'hash' => (string) hash_file( 'sha256', $file ) ) );
+			keel_fscan_add( $found, array( 'kind' => 'mu', 'ref' => $rel, 'path' => $rel, 'area' => 'mu', 'item' => '', 'severity' => 'medium', 'confidence' => 'low', 'title' => __( 'New must-use plugin (loads on every page, cannot be switched off)', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array( 'mu_new' ), 'evidence' => array(), 'hash' => (string) hash_file( 'sha256', $file ) ) );
 		}
 	}
 	foreach ( array_keys( _get_dropins() ) as $name ) {
@@ -1543,10 +1610,10 @@ function keel_malware_phase_system( &$state, &$found ) {
 		if ( ! is_file( $file ) ) {
 			continue;
 		}
-		$rel                       = keel_malware_rel( $file );
+		$rel                       = keel_fscan_rel( $file );
 		$known['dropins'][ $rel ]  = 1;
 		if ( ! empty( $previous['time'] ) && empty( $previous['dropins'][ $rel ] ) && false === strpos( (string) keel_read_file( $file, 2048 ), 'Keel' ) ) {
-			keel_malware_add( $found, array( 'kind' => 'mu', 'ref' => $rel, 'path' => $rel, 'area' => 'dropin', 'item' => '', 'severity' => 'medium', 'confidence' => 'low', 'title' => __( 'New drop-in (replaces a part of WordPress)', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array( 'dropin_new' ), 'evidence' => array(), 'hash' => (string) hash_file( 'sha256', $file ) ) );
+			keel_fscan_add( $found, array( 'kind' => 'mu', 'ref' => $rel, 'path' => $rel, 'area' => 'dropin', 'item' => '', 'severity' => 'medium', 'confidence' => 'low', 'title' => __( 'New drop-in (replaces a part of WordPress)', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array( 'dropin_new' ), 'evidence' => array(), 'hash' => (string) hash_file( 'sha256', $file ) ) );
 		}
 	}
 	$known['time'] = time();
@@ -1554,9 +1621,9 @@ function keel_malware_phase_system( &$state, &$found ) {
 
 	// Administrators: added in the last 7 days, or found by the administrator watch.
 	foreach ( keel_admin_watch_list() as $id => $user ) {
-		$new = strtotime( $user['registered'] . ' UTC' ) > time() - 7 * DAY_IN_SECONDS;
+		$new = max( (int) strtotime( $user['registered'] . ' UTC' ), $user['since'] ) > time() - 7 * DAY_IN_SECONDS;
 		if ( $new || ! empty( $user['outside'] ) ) {
-			keel_malware_add( $found, keel_admin_watch_finding( (int) $id, $user, ! empty( $user['outside'] ) ) );
+			keel_fscan_add( $found, keel_admin_watch_finding( (int) $id, $user, ! empty( $user['outside'] ) ) );
 		}
 	}
 	$state['phase'] = 'finish';
@@ -1568,14 +1635,14 @@ function keel_malware_phase_system( &$state, &$found ) {
  * @param array $state State (by reference).
  * @param array $found Findings.
  */
-function keel_malware_finish( &$state, $found ) {
-	$before  = (array) get_option( KEEL_MALWARE_FINDINGS, array() );
-	$ignored = (array) get_option( KEEL_MALWARE_IGNORED, array() );
+function keel_fscan_finish( &$state, $found ) {
+	$before  = (array) get_option( KEEL_FSCAN_FINDINGS, array() );
+	$ignored = (array) get_option( KEEL_FSCAN_IGNORED, array() );
 
 	// Baseline: new and changed code files since the last scan (not after an update).
-	$next     = keel_malware_read_json( 'baseline-next.json' );
-	$baseline = keel_malware_read_json( 'baseline.json' );
-	$versions = keel_malware_versions();
+	$next     = keel_fscan_read_json( 'baseline-next.json' );
+	$baseline = keel_fscan_read_json( 'baseline.json' );
+	$versions = keel_fscan_versions();
 	$was      = (array) ( $baseline['_versions'] ?? array() );
 	unset( $baseline['_versions'] );
 	if ( $baseline ) {
@@ -1584,7 +1651,7 @@ function keel_malware_finish( &$state, $found ) {
 			if ( isset( $baseline[ $rel ] ) && $baseline[ $rel ] === $sig ) {
 				continue;
 			}
-			$where = keel_malware_where( $rel );
+			$where = keel_fscan_where( $rel );
 			$key   = $where['area'] . '/' . $where['item'];
 			// Installed or updated since the last scan: its files are expected to change.
 			if ( '' !== $where['item'] && ( $versions[ $key ] ?? '' ) !== ( $was[ $key ] ?? '' ) ) {
@@ -1601,14 +1668,14 @@ function keel_malware_finish( &$state, $found ) {
 				}
 			}
 			if ( ! $exists ) {
-				keel_malware_add( $found, array( 'kind' => 'file', 'why' => isset( $baseline[ $rel ] ) ? 'changed' : 'new', 'official' => '', 'path' => $rel, 'area' => $where['area'], 'item' => $where['item'], 'sub' => $where['sub'], 'severity' => 'info', 'confidence' => 'low', 'title' => isset( $baseline[ $rel ] ) ? __( 'Changed since the last scan', 'keel-speed-security' ) : __( 'New since the last scan', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array(), 'evidence' => array(), 'hash' => '', 'size' => 0 ) );
+				keel_fscan_add( $found, array( 'kind' => 'file', 'why' => isset( $baseline[ $rel ] ) ? 'changed' : 'new', 'official' => '', 'path' => $rel, 'area' => $where['area'], 'item' => $where['item'], 'sub' => $where['sub'], 'severity' => 'info', 'confidence' => 'low', 'title' => isset( $baseline[ $rel ] ) ? __( 'Changed since the last scan', 'keel-speed-security' ) : __( 'New since the last scan', 'keel-speed-security' ), 'reasons' => array(), 'rules' => array(), 'evidence' => array(), 'hash' => '', 'size' => 0 ) );
 			}
 		}
 	}
 	if ( $next ) {
-		keel_malware_write_json( 'baseline.json', $next + array( '_versions' => $versions ) );
+		keel_fscan_write_json( 'baseline.json', $next + array( '_versions' => $versions ) );
 	}
-	wp_delete_file( keel_malware_dir() . '/baseline-next.json' );
+	wp_delete_file( keel_fscan_dir() . '/baseline-next.json' );
 
 	foreach ( $found as $id => $f ) {
 		$found[ $id ]['status'] = isset( $ignored[ $id ] ) && $ignored[ $id ] === $f['hash'] ? 'ignored' : 'open';
@@ -1617,12 +1684,12 @@ function keel_malware_finish( &$state, $found ) {
 	uasort(
 		$found,
 		function ( $a, $b ) {
-			return keel_malware_rank( $b['severity'] ) <=> keel_malware_rank( $a['severity'] );
+			return keel_fscan_rank( $b['severity'] ) <=> keel_fscan_rank( $a['severity'] );
 		}
 	);
-	update_option( KEEL_MALWARE_FINDINGS, $found, false );
+	update_option( KEEL_FSCAN_FINDINGS, $found, false );
 
-	$counts = array_fill_keys( array_keys( keel_malware_labels() ), 0 );
+	$counts = array_fill_keys( array_keys( keel_fscan_labels() ), 0 );
 	foreach ( $found as $f ) {
 		if ( 'open' === $f['status'] ) {
 			++$counts[ $f['severity'] ];
@@ -1637,10 +1704,10 @@ function keel_malware_finish( &$state, $found ) {
 	$history = (array) get_option( 'keel_malware_history', array() );
 	array_unshift( $history, array( 'time' => $state['finished'], 'by' => $state['by'], 'files' => $state['files'], 'counts' => $counts, 'took' => $state['finished'] - $state['started'] ) );
 	update_option( 'keel_malware_history', array_slice( $history, 0, 20 ), false );
-	wp_delete_file( keel_malware_dir() . '/found.json' );
-	wp_delete_file( keel_malware_dir() . '/list.txt' );
+	wp_delete_file( keel_fscan_dir() . '/found.json' );
+	wp_delete_file( keel_fscan_dir() . '/list.txt' );
 
-	keel_malware_alert( $found );
+	keel_fscan_alert( $found );
 
 	// The Hub shows the result straight away (the daily report carries it too).
 	if ( function_exists( 'keel_telemetry_send' ) && function_exists( 'keel_telemetry_state' ) && keel_telemetry_state()['enabled'] ) {
@@ -1662,13 +1729,13 @@ add_action(
  *
  * @return array
  */
-function keel_malware_report() {
+function keel_fscan_report() {
 	$history = (array) get_option( 'keel_malware_history', array() );
 	if ( ! $history ) {
 		return array();
 	}
 	$items = array();
-	foreach ( keel_malware_findings() as $f ) {
+	foreach ( keel_fscan_findings() as $f ) {
 		if ( 'open' !== ( $f['status'] ?? 'open' ) || 'info' === $f['severity'] ) {
 			continue;
 		}
@@ -1679,14 +1746,14 @@ function keel_malware_report() {
 			'path'       => $f['path'],
 			'item'       => (string) $f['item'],
 			'reasons'    => array_slice( (array) $f['reasons'], 0, 4 ),
-			'evidence'   => array_slice( keel_malware_share_lines( $f ), 0, 3, true ),
+			'evidence'   => array_slice( keel_fscan_share_lines( $f ), 0, 3, true ),
 			'new'        => ! empty( $f['new'] ),
 		);
 		if ( count( $items ) >= 50 ) {
 			break;
 		}
 	}
-	$state = keel_malware_state();
+	$state = keel_fscan_state();
 	return array(
 		'time'     => (int) $history[0]['time'],
 		'files'    => (int) $history[0]['files'],
@@ -1705,7 +1772,7 @@ function keel_malware_report() {
  *
  * @return array
  */
-function keel_malware_versions() {
+function keel_fscan_versions() {
 	if ( ! function_exists( 'get_plugins' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	}
@@ -1724,31 +1791,32 @@ function keel_malware_versions() {
  *
  * @param array $found Findings.
  */
-function keel_malware_alert( $found ) {
+function keel_fscan_alert( $found ) {
 	$new = array_filter(
 		$found,
 		function ( $f ) {
-			return ! empty( $f['new'] ) && 'open' === $f['status'] && keel_malware_rank( $f['severity'] ) >= 3;
+			return ! empty( $f['new'] ) && 'open' === $f['status'] && keel_fscan_rank( $f['severity'] ) >= 3;
 		}
 	);
 	if ( ! $new ) {
 		return;
 	}
-	$lines = array();
+	$severe = (bool) array_filter( $new, function ( $f ) { return 'critical' === $f['severity']; } );
+	$lines  = array();
 	foreach ( array_slice( $new, 0, 15 ) as $f ) {
-		$lines[] = '[' . keel_malware_labels()[ $f['severity'] ] . '] ' . $f['title'] . "\n" . $f['path'];
+		$lines[] = '[' . keel_fscan_labels()[ $f['severity'] ] . '] ' . $f['title'] . "\n" . $f['path'];
 	}
-	keel_security_log( 'malware_found', sprintf( /* translators: %d: count */ _n( 'Malware scan: %d new serious finding', 'Malware scan: %d new serious findings', count( $new ), 'keel-speed-security' ), count( $new ) ) );
+	keel_security_log( 'malware_found', sprintf( /* translators: %d: count */ _n( 'Malware scan: %d new serious finding', 'Malware scan: %d new serious findings', count( $new ), 'keel-speed-security' ), count( $new ) ) . ': ' . implode( '; ', array_map( function ( $f ) { return $f['path'] . ' (' . $f['title'] . ')'; }, array_slice( $new, 0, 5 ) ) ) . ( count( $new ) > 5 ? '…' : '' ) );
 	if ( keel_setting( 'malware_notify' ) ) {
-		wp_mail(
-			function_exists( 'keel_admin_emails' ) ? keel_admin_emails() : array( get_option( 'admin_email' ) ),
-			/* translators: %s: site name */
-			sprintf( __( '[%s] Malware scan: possible infection found', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
-			__( 'The malware scan found something that looks like a hack. Open the results to see each file and why it was flagged:', 'keel-speed-security' ) . "\n" . keel_admin_url( 'monitoring', 'malware' ) . "\n\n" . implode( "\n\n", $lines ) . "\n\n" . __( 'Need help cleaning it? Book a free call with the Keel team:', 'keel-speed-security' ) . ' ' . KEEL_MEETING_URL
+		keel_warn(
+			__( 'Malware scan: possible infection found', 'keel-speed-security' ),
+			__( 'The malware scan found something that looks like a hack. Open the results to see each file and why it was flagged:', 'keel-speed-security' ) . "\n" . keel_admin_url( 'monitoring', 'malware' ) . "\n\n" . implode( "\n\n", $lines ) . "\n\n" . __( 'Need help cleaning it? Book a free call with the Keel team:', 'keel-speed-security' ) . ' ' . KEEL_MEETING_URL,
+			$severe,
+			'malware'
 		);
 	}
 	if ( function_exists( 'keel_telemetry_alert' ) ) {
-		keel_telemetry_alert( 'malware', 'critical', sprintf( /* translators: %d: count */ _n( 'Malware scan: %d new serious finding', 'Malware scan: %d new serious findings', count( $new ), 'keel-speed-security' ), count( $new ) ), array( 'items' => $lines, 'findings' => array_values( array_map( 'keel_malware_share', array_slice( $new, 0, 15 ) ) ) ) );
+		keel_telemetry_alert( 'malware', $severe ? 'critical' : 'warning', sprintf( /* translators: %d: count */ _n( 'Malware scan: %d new serious finding', 'Malware scan: %d new serious findings', count( $new ), 'keel-speed-security' ), count( $new ) ), array( 'items' => $lines, 'findings' => array_values( array_map( 'keel_fscan_share', array_slice( array_filter( $new, function ( $f ) { return 'file' === $f['kind']; } ), 0, 15 ) ) ) ) );
 	}
 }
 
@@ -1823,11 +1891,30 @@ function keel_admin_watch_current() {
 }
 
 /**
+ * When each administrator got the role, for those who got it after the first saved list.
+ *
+ * @param array $snap Saved list.
+ * @param array $now Current administrators.
+ * @return array ID => time.
+ */
+function keel_admin_watch_since( $snap, $now ) {
+	if ( empty( $snap['time'] ) ) {
+		return array();
+	}
+	$since = array_intersect_key( (array) ( $snap['since'] ?? array() ), $now );
+	foreach ( array_keys( array_diff_key( $now, (array) ( $snap['admins'] ?? array() ) ) ) as $id ) {
+		$since[ $id ] = time();
+	}
+	return $since;
+}
+
+/**
  * Save the current administrators as the known list.
  */
 function keel_admin_watch_resnap() {
 	$snap = (array) get_option( 'keel_admin_snapshot', array() );
-	update_option( 'keel_admin_snapshot', array( 'time' => time(), 'admins' => keel_admin_watch_current(), 'outside' => (array) ( $snap['outside'] ?? array() ) ), false );
+	$now  = keel_admin_watch_current();
+	update_option( 'keel_admin_snapshot', array( 'time' => time(), 'admins' => $now, 'outside' => (array) ( $snap['outside'] ?? array() ), 'since' => keel_admin_watch_since( $snap, $now ) ), false );
 }
 
 /**
@@ -1840,7 +1927,9 @@ function keel_admin_watch_list() {
 	$list  = keel_admin_watch_current();
 	$marks = (array) ( $snap['outside'] ?? array() );
 	foreach ( $list as $id => $user ) {
-		$list[ $id ]['outside'] = isset( $marks[ $id ] ) ? (int) $marks[ $id ] : 0;
+		// Listed as a hosting account later: no longer "added outside", but still shown as new.
+		$list[ $id ]['outside'] = isset( $marks[ $id ] ) && ! keel_host_admin( $user['login'], $user['email'] ) ? (int) $marks[ $id ] : 0;
+		$list[ $id ]['since']   = (int) ( $snap['since'][ $id ] ?? 0 );
 	}
 	return $list;
 }
@@ -1867,8 +1956,16 @@ function keel_admin_watch_check() {
 	if ( ! $added && ! $emails && count( $old ) === count( $now ) ) {
 		return;
 	}
+	$since = keel_admin_watch_since( $snap, $now );
 	$lines = array();
+	$host  = array();
 	foreach ( $added as $id => $user ) {
+		if ( keel_host_admin( $user['login'], $user['email'] ) ) {
+			/* translators: 1: login, 2: email */
+			$host[] = sprintf( __( 'Hosting account "%1$s" (%2$s) was added as an administrator, without WordPress.', 'keel-speed-security' ), $user['login'], $user['email'] );
+			unset( $added[ $id ] );
+			continue;
+		}
 		$outside[ $id ] = time();
 		/* translators: 1: login, 2: email */
 		$lines[] = sprintf( __( 'New administrator "%1$s" (%2$s) appeared without being added through WordPress.', 'keel-speed-security' ), $user['login'], $user['email'] );
@@ -1877,26 +1974,30 @@ function keel_admin_watch_check() {
 		/* translators: 1: login, 2: old email, 3: new email */
 		$lines[] = sprintf( __( 'The email of administrator "%1$s" changed from %2$s to %3$s without WordPress.', 'keel-speed-security' ), $now[ $id ]['login'], $pair[0], $pair[1] );
 	}
-	update_option( 'keel_admin_snapshot', array( 'time' => time(), 'admins' => $now, 'outside' => $outside ), false );
+	update_option( 'keel_admin_snapshot', array( 'time' => time(), 'admins' => $now, 'outside' => $outside, 'since' => $since ), false );
+	if ( $host ) {
+		keel_security_log( 'host_admin', implode( ' | ', $host ) );
+		keel_warn( __( 'Your host added an administrator account', 'keel-speed-security' ), implode( "\n", $host ) . "\n" . __( 'This is normal for some hosts. You will be told at once if a password is used for it.', 'keel-speed-security' ), false, 'host_admin' );
+	}
 	if ( ! $lines ) {
 		return;
 	}
 	keel_security_log( 'admin_outside', implode( ' | ', $lines ) );
-	wp_mail(
-		function_exists( 'keel_admin_emails' ) ? keel_admin_emails() : array( get_option( 'admin_email' ) ),
-		/* translators: %s: site name */
-		sprintf( __( '[%s] URGENT: an administrator was added behind WordPress\' back', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
-		implode( "\n", $lines ) . "\n\n" . __( 'This is how malware gives itself a way back in. If you did not do this, remove the account\'s administrator rights now and run a malware scan:', 'keel-speed-security' ) . "\n" . keel_admin_url( 'monitoring', 'malware' ) . "\n\n" . __( 'Need help? Book a free call:', 'keel-speed-security' ) . ' ' . KEEL_MEETING_URL
+	keel_warn(
+		__( 'URGENT: an administrator was added behind WordPress\' back', 'keel-speed-security' ),
+		implode( "\n", $lines ) . "\n\n" . __( 'This is how malware gives itself a way back in. If you did not do this, remove the account\'s administrator rights now and run a malware scan:', 'keel-speed-security' ) . "\n" . keel_admin_url( 'monitoring', 'malware' ) . "\n\n" . __( 'Need help? Book a free call:', 'keel-speed-security' ) . ' ' . KEEL_MEETING_URL,
+		true,
+		'admin_outside'
 	);
 	if ( function_exists( 'keel_telemetry_alert' ) ) {
 		keel_telemetry_alert( 'admin_outside', 'critical', __( 'Administrator added outside WordPress', 'keel-speed-security' ), array( 'items' => $lines ) );
 	}
 	// Show it in the scan results straight away.
-	$found = (array) get_option( KEEL_MALWARE_FINDINGS, array() );
+	$found = (array) get_option( KEEL_FSCAN_FINDINGS, array() );
 	foreach ( $added as $id => $user ) {
-		keel_malware_add( $found, keel_admin_watch_finding( (int) $id, $user + array( 'outside' => 1 ), true ) + array( 'status' => 'open', 'new' => true ) );
+		keel_fscan_add( $found, keel_admin_watch_finding( (int) $id, $user + array( 'outside' => 1 ), true ) + array( 'status' => 'open', 'new' => true ) );
 	}
-	update_option( KEEL_MALWARE_FINDINGS, $found, false );
+	update_option( KEEL_FSCAN_FINDINGS, $found, false );
 }
 
 /**
@@ -1920,8 +2021,8 @@ function keel_admin_watch_finding( $id, $user, $outside ) {
 		'reasons'    => array(),
 		'rules'      => array( $outside ? 'admin_outside' : 'admin_new' ),
 		/* translators: %s: date */
-		'evidence'   => array( '1' => sprintf( __( 'Registered %s', 'keel-speed-security' ), $user['registered'] ) ),
-		'hash'       => md5( $id . $user['email'] ),
+		'evidence'   => array( '1' => sprintf( __( 'Registered %s', 'keel-speed-security' ), $user['registered'] ) . ( empty( $user['since'] ) ? '' : ', ' . sprintf( /* translators: %s: date */ __( 'administrator since %s', 'keel-speed-security' ), gmdate( 'Y-m-d H:i', $user['since'] ) ) ) ),
+		'hash'       => md5( $id . $user['email'] . ( empty( $user['since'] ) ? '' : $user['since'] ) ), // Got the role again: ignoring it starts again.
 		'user'       => $id,
 	);
 }
@@ -1931,7 +2032,7 @@ function keel_admin_watch_finding( $id, $user, $outside ) {
 /**
  * Capability and nonce for the scanner's requests.
  */
-function keel_malware_guard() {
+function keel_fscan_guard() {
 	check_ajax_referer( 'keel_admin', 'nonce' );
 	if ( ! current_user_can( is_multisite() ? 'manage_network_options' : 'manage_options' ) ) {
 		wp_send_json_error( array( 'message' => __( 'Not allowed.', 'keel-speed-security' ) ), 403 );
@@ -1944,7 +2045,7 @@ function keel_malware_guard() {
  * @param array $state State.
  * @return array
  */
-function keel_malware_progress( $state ) {
+function keel_fscan_progress( $state ) {
 	$phases = array(
 		'list'      => __( 'Listing files', 'keel-speed-security' ),
 		'checksums' => __( 'Getting official checksums from WordPress.org', 'keel-speed-security' ),
@@ -1980,65 +2081,66 @@ function keel_malware_progress( $state ) {
 add_action(
 	'wp_ajax_keel_malware',
 	function () {
-		keel_malware_guard();
-		$do    = isset( $_POST['do'] ) ? sanitize_key( $_POST['do'] ) : 'step'; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_malware_guard().
-		$state = keel_malware_state();
+		keel_fscan_guard();
+		$do    = isset( $_POST['do'] ) ? sanitize_key( $_POST['do'] ) : 'step'; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_fscan_guard().
+		$state = keel_fscan_state();
 		switch ( $do ) {
 			case 'start':
-				$state = keel_malware_start( 'manual', ! empty( $_POST['wide'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_malware_guard().
+				$state = keel_fscan_start( 'manual', ! empty( $_POST['wide'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_fscan_guard().
 				break;
 			case 'pause':
 				if ( 'running' === ( $state['status'] ?? '' ) ) {
 					$state['status'] = 'paused';
-					keel_malware_save_state( $state );
+					keel_fscan_save_state( $state );
 				}
 				break;
 			case 'resume':
 				if ( 'paused' === ( $state['status'] ?? '' ) ) {
 					$state['status'] = 'running';
-					keel_malware_save_state( $state );
-					keel_malware_kick();
+					keel_fscan_save_state( $state );
+					keel_fscan_kick();
 				}
 				break;
 			case 'cancel':
 				if ( in_array( $state['status'] ?? '', array( 'running', 'paused' ), true ) ) {
 					$state['status'] = 'cancelled';
-					keel_malware_save_state( $state );
-					wp_delete_file( keel_malware_dir() . '/list.txt' );
-					wp_delete_file( keel_malware_dir() . '/baseline-next.json' );
+					keel_fscan_save_state( $state );
+					wp_delete_file( keel_fscan_dir() . '/list.txt' );
+					wp_delete_file( keel_fscan_dir() . '/baseline-next.json' );
 				}
 				break;
 			case 'ignore':
 			case 'unignore':
-				$id       = isset( $_POST['id'] ) ? sanitize_key( $_POST['id'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_malware_guard().
-				$findings = (array) get_option( KEEL_MALWARE_FINDINGS, array() );
-				$ignored  = (array) get_option( KEEL_MALWARE_IGNORED, array() );
+				$id       = isset( $_POST['id'] ) ? sanitize_key( $_POST['id'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_fscan_guard().
+				$findings = (array) get_option( KEEL_FSCAN_FINDINGS, array() );
+				$ignored  = (array) get_option( KEEL_FSCAN_IGNORED, array() );
 				if ( isset( $findings[ $id ] ) ) {
 					if ( 'ignore' === $do ) {
 						$ignored[ $id ]             = $findings[ $id ]['hash'];
 						$findings[ $id ]['status'] = 'ignored';
+						// Only files are sent to the hub for review. An ignored account stays between you and this site.
 						if ( function_exists( 'keel_telemetry_alert' ) && 'file' === ( $findings[ $id ]['kind'] ?? '' ) ) {
 							/* translators: %s: finding */
-							keel_telemetry_alert( 'malware_safe', 'info', sprintf( __( 'Marked safe: %s', 'keel-speed-security' ), $findings[ $id ]['title'] ), array( 'finding' => keel_malware_share( $findings[ $id ] ) ) );
+							keel_telemetry_alert( 'malware_safe', 'info', sprintf( __( 'Marked safe: %s', 'keel-speed-security' ), $findings[ $id ]['title'] ), array( 'finding' => keel_fscan_share( $findings[ $id ] ) ) );
 						}
 					} else {
 						unset( $ignored[ $id ] );
 						$findings[ $id ]['status'] = 'open';
 					}
-					update_option( KEEL_MALWARE_IGNORED, $ignored, false );
-					update_option( KEEL_MALWARE_FINDINGS, $findings, false );
+					update_option( KEEL_FSCAN_IGNORED, $ignored, false );
+					update_option( KEEL_FSCAN_FINDINGS, $findings, false );
 				}
 				wp_send_json_success( array( 'reload' => true ) );
 				break;
 			case 'check':
-				$in   = isset( $_POST['path'] ) ? trim( wp_normalize_path( sanitize_text_field( wp_unslash( $_POST['path'] ) ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_malware_guard().
-				$path = '' === $in ? '' : ( preg_match( '#^(/|[A-Za-z]:/)#', $in ) ? $in : keel_malware_abs( ltrim( $in, '/' ) ) );
-				wp_send_json_success( array( 'html' => keel_malware_explain( $path ) ) );
+				$in   = isset( $_POST['path'] ) ? trim( wp_normalize_path( sanitize_text_field( wp_unslash( $_POST['path'] ) ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Nonce checked in keel_fscan_guard().
+				$path = '' === $in ? '' : ( preg_match( '#^(/|[A-Za-z]:/)#', $in ) ? $in : keel_fscan_abs( ltrim( $in, '/' ) ) );
+				wp_send_json_success( array( 'html' => keel_fscan_explain( $path ) ) );
 				break;
 			default:
-				$state = keel_malware_step( 2 );
+				$state = keel_fscan_step( 2 );
 		}
-		wp_send_json_success( keel_malware_progress( $state ) );
+		wp_send_json_success( keel_fscan_progress( $state ) );
 	}
 );
 
@@ -2050,25 +2152,25 @@ add_action(
  * @param string $path Absolute path.
  * @return string
  */
-function keel_malware_explain( $path ) {
+function keel_fscan_explain( $path ) {
 	if ( '' === $path || ! is_file( $path ) ) {
 		return '<p>' . esc_html__( 'No such file. Type the path from the site folder (wp-content/themes/x/file.php), from the hosting account (~/folder/file.php) or the full path.', 'keel-speed-security' ) . '</p>';
 	}
-	if ( ! keel_malware_path_ok( $path ) ) {
+	if ( ! keel_fscan_path_ok( $path ) ) {
 		return '<p>' . esc_html__( 'That file is outside what this site may read.', 'keel-speed-security' ) . '</p>';
 	}
 	if ( ! function_exists( 'get_plugins' ) ) {
 		require_once ABSPATH . 'wp-admin/includes/plugin.php';
 	}
-	$rel      = keel_malware_rel( $path );
-	$where    = keel_malware_where( $rel );
-	$kind     = keel_malware_kind( basename( $path ) );
+	$rel      = keel_fscan_rel( $path );
+	$where    = keel_fscan_where( $rel );
+	$kind     = keel_fscan_kind( basename( $path ) );
 	$lines    = array();
 	$lines[]  = sprintf( /* translators: 1: path, 2: area */ __( '%1$s · area: %2$s', 'keel-speed-security' ), $rel, $where['area'] . ( $where['item'] ? '/' . $where['item'] : '' ) );
-	if ( keel_malware_is_core_file( $rel ) ) {
-		$lines[] = md5_file( $path ) === keel_malware_core_sums()[ $rel ] ? __( 'WordPress ships this file and it matches the official copy: skipped.', 'keel-speed-security' ) : __( 'WordPress ships this file and it differs from the official copy: reported, and Repair puts the official copy back.', 'keel-speed-security' );
+	if ( keel_fscan_is_core_file( $rel ) ) {
+		$lines[] = md5_file( $path ) === keel_fscan_core_sums()[ $rel ] ? __( 'WordPress ships this file and it matches the official copy: skipped.', 'keel-speed-security' ) : __( 'WordPress ships this file and it differs from the official copy: reported, and Repair puts the official copy back.', 'keel-speed-security' );
 	}
-	$manifest = keel_malware_manifest( $where );
+	$manifest = keel_fscan_manifest( $where );
 	if ( null !== $manifest ) {
 		$shipped = $manifest[ $where['sub'] ] ?? null;
 		$lines[] = null === $shipped ? __( 'Not part of the Keel copy that was installed (added later): it is read with every rule.', 'keel-speed-security' ) : ( hash_file( 'sha256', $path ) === $shipped ? __( 'Matches the copy Keel shipped: skipped.', 'keel-speed-security' ) : __( 'Differs from the copy Keel shipped: reported.', 'keel-speed-security' ) );
@@ -2077,15 +2179,15 @@ function keel_malware_explain( $path ) {
 	if ( false === $raw ) {
 		$lines[] = __( 'Could not be read (no permission or locked).', 'keel-speed-security' );
 	} else {
-		$hits = keel_malware_match( (string) $raw, $kind ? $kind : ( preg_match( '/<\?(?:php|=)/i', substr( (string) $raw, 0, 4096 ) ) ? 'php' : 'php' ) );
+		$hits = ! keel_fscan_ready() ? array() : keel_fscan_match( (string) $raw, $kind ? $kind : ( preg_match( '/<\?(?:php|=)/i', substr( (string) $raw, 0, 4096 ) ) ? 'php' : 'php' ) );
 		$lines[] = $hits ? sprintf( /* translators: %s: rules */ __( 'Rules that match: %s', 'keel-speed-security' ), implode( '; ', array_map( function ( $h ) { return $h['title'] . ' (' . $h['severity'] . ', ' . __( 'lines', 'keel-speed-security' ) . ' ' . implode( ', ', $h['lines'] ) . ')'; }, $hits ) ) ) : __( 'No rule matches its content.', 'keel-speed-security' );
 	}
-	$skip = keel_malware_skip_dir( wp_normalize_path( dirname( $path ) ), keel_malware_excluded() );
+	$skip = keel_fscan_skip_dir( wp_normalize_path( dirname( $path ) ), keel_fscan_excluded() );
 	if ( '' !== $skip ) {
 		/* translators: %s: reason */
 		$lines[] = sprintf( __( 'Its folder is skipped by the scan (%s).', 'keel-speed-security' ), $skip );
 	}
-	$found = array_filter( keel_malware_findings(), function ( $f ) use ( $rel ) { return ( $f['path'] ?? '' ) === $rel; } );
+	$found = array_filter( keel_fscan_findings(), function ( $f ) use ( $rel ) { return ( $f['path'] ?? '' ) === $rel; } );
 	$lines[] = $found ? __( 'It is in the latest scan results.', 'keel-speed-security' ) : __( 'It is not in the latest scan results.', 'keel-speed-security' );
 	return '<ul class="st-mw__notes"><li>' . implode( '</li><li>', array_map( 'esc_html', $lines ) ) . '</li></ul>';
 }
@@ -2097,7 +2199,7 @@ function keel_malware_explain( $path ) {
  * @param string $mode View | diff.
  * @return string
  */
-function keel_malware_view_url( $id, $mode = 'view' ) {
+function keel_fscan_view_url( $id, $mode = 'view' ) {
 	return add_query_arg( array( 'action' => 'keel_malware_view', 'id' => $id, 'mode' => $mode, 'embed' => 1, '_wpnonce' => wp_create_nonce( 'keel_malware_view' ) ), admin_url( 'admin-post.php' ) );
 }
 
@@ -2107,9 +2209,9 @@ function keel_malware_view_url( $id, $mode = 'view' ) {
  * @param array $f Finding.
  * @return string|WP_Error
  */
-function keel_malware_official_copy( $f ) {
+function keel_fscan_official_copy( $f ) {
 	global $wp_version;
-	if ( 'file' === $f['kind'] && keel_malware_is_core_file( (string) $f['path'] ) ) {
+	if ( 'file' === $f['kind'] && keel_fscan_is_core_file( (string) $f['path'] ) ) {
 		$f['official'] = 'core';
 	}
 	if ( 'core' === ( $f['official'] ?? '' ) ) {
@@ -2144,12 +2246,12 @@ add_action(
 		check_admin_referer( 'keel_malware_view' );
 		$id       = isset( $_GET['id'] ) ? sanitize_key( $_GET['id'] ) : '';
 		$mode     = isset( $_GET['mode'] ) && in_array( $_GET['mode'], array( 'diff', 'edit' ), true ) ? sanitize_key( $_GET['mode'] ) : 'view';
-		$findings = (array) get_option( KEEL_MALWARE_FINDINGS, array() );
+		$findings = (array) get_option( KEEL_FSCAN_FINDINGS, array() );
 		$f        = $findings[ $id ] ?? null;
 		$saved    = isset( $_GET['saved'] ) ? sanitize_key( $_GET['saved'] ) : '';
 		if ( ! $f && 'clean' === $saved ) {
 			nocache_headers();
-			header( "Content-Security-Policy: default-src 'none'; style-src " . keel_malware_style_origin() );
+			header( "Content-Security-Policy: default-src 'none'; style-src " . keel_fscan_style_origin() );
 			wp_register_style( 'keel-file-viewer', KEEL_URI . '/assets/css/file-viewer.css', array(), KEEL_VERSION );
 			echo '<!doctype html><html><head><meta charset="utf-8"><title>' . esc_html__( 'Saved', 'keel-speed-security' ) . '</title>';
 			wp_print_styles( 'keel-file-viewer' );
@@ -2159,13 +2261,13 @@ add_action(
 		if ( ! $f ) {
 			wp_die( esc_html__( 'This finding is not in the latest results.', 'keel-speed-security' ), 404 );
 		}
-		if ( 'edit' === $mode && ( ! in_array( $f['kind'], array( 'file', 'mu' ), true ) || ! keel_malware_can_edit() ) ) {
+		if ( 'edit' === $mode && ( ! in_array( $f['kind'], array( 'file', 'mu' ), true ) || ! keel_fscan_can_edit() ) ) {
 			$mode = 'view';
 		}
 		$code = '';
 		if ( 'file' === $f['kind'] || 'mu' === $f['kind'] ) {
-			$path = keel_malware_abs( $f['path'] );
-			if ( ! is_file( $path ) || ! keel_malware_path_ok( $path ) ) {
+			$path = keel_fscan_abs( $f['path'] );
+			if ( ! is_file( $path ) || ! keel_fscan_path_ok( $path ) ) {
 				wp_die( esc_html__( 'The file no longer exists.', 'keel-speed-security' ), 404 );
 			}
 			$code = (string) keel_read_file( $path, 2 * MB_IN_BYTES );
@@ -2179,7 +2281,7 @@ add_action(
 		}
 		$diff = '';
 		if ( 'diff' === $mode ) {
-			$official = keel_malware_official_copy( $f );
+			$official = keel_fscan_official_copy( $f );
 			if ( ! function_exists( 'wp_text_diff' ) ) {
 				require_once ABSPATH . WPINC . '/pluggable.php';
 			}
@@ -2194,10 +2296,10 @@ add_action(
 		}
 		nocache_headers();
 		header( 'Content-Type: text/html; charset=utf-8' );
-		header( "Content-Security-Policy: default-src 'none'; style-src " . keel_malware_style_origin() . '; img-src data:' );
+		header( "Content-Security-Policy: default-src 'none'; style-src " . keel_fscan_style_origin() . '; img-src data:' );
 		wp_register_style( 'keel-file-viewer', KEEL_URI . '/assets/css/file-viewer.css', array(), KEEL_VERSION );
 		header( 'X-Content-Type-Options: nosniff' );
-		$labels = keel_malware_labels();
+		$labels = keel_fscan_labels();
 		?>
 		<!doctype html>
 		<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -2234,17 +2336,17 @@ add_action(
  *
  * @param string $where Overview | page.
  */
-function keel_malware_hero( $where = 'page' ) {
-	$state    = keel_malware_state();
-	$findings = keel_malware_findings();
+function keel_fscan_hero( $where = 'page' ) {
+	$state    = keel_fscan_state();
+	$findings = keel_fscan_findings();
 	$history  = (array) get_option( 'keel_malware_history', array() );
 	$status   = (string) ( $state['status'] ?? '' );
 	$busy     = in_array( $status, array( 'running', 'paused' ), true );
-	$progress = keel_malware_progress( $state );
-	$labels   = keel_malware_labels();
+	$progress = keel_fscan_progress( $state );
+	$labels   = keel_fscan_labels();
 	$open     = array_filter( $findings, function ( $f ) { return 'open' === ( $f['status'] ?? 'open' ); } );
-	$bad      = array_filter( $open, function ( $f ) { return keel_malware_rank( $f['severity'] ) >= 3; } );
-	$mid      = array_filter( $open, function ( $f ) { return 2 === keel_malware_rank( $f['severity'] ); } );
+	$bad      = array_filter( $open, function ( $f ) { return keel_fscan_rank( $f['severity'] ) >= 3; } );
+	$mid      = array_filter( $open, function ( $f ) { return 2 === keel_fscan_rank( $f['severity'] ); } );
 	$last     = $history ? $history[0] : null;
 	$tone     = $busy ? 'busy' : ( ! $last ? 'new' : ( $bad ? 'bad' : ( $mid ? 'warn' : 'ok' ) ) );
 
@@ -2261,6 +2363,10 @@ function keel_malware_hero( $where = 'page' ) {
 	} elseif ( $mid ) {
 		$title = __( 'No clear malware, but some things need your decision', 'keel-speed-security' );
 		$text  = __( 'Changed or unknown files that are often fine but are worth a look.', 'keel-speed-security' );
+	} elseif ( 'failed' === $status ) {
+		$tone  = 'warn';
+		$title = __( 'The last scan did not finish', 'keel-speed-security' );
+		$text  = (string) ( $state['error'] ?? '' );
 	} else {
 		$title = __( 'No malware found', 'keel-speed-security' );
 		$text  = __( 'Every file and the database were read; nothing looked like malware.', 'keel-speed-security' );
@@ -2279,17 +2385,24 @@ function keel_malware_hero( $where = 'page' ) {
 				<?php
 				$fixable = array_keys( array_filter( $bad, function ( $f ) { return in_array( $f['fix'], array( 'repair', 'quarantine', 'neutralize' ), true ); } ) );
 				if ( $fixable && ! $busy ) {
-					if ( function_exists( 'keel_malware_fix_button' ) ) {
-						echo wp_kses( str_replace( 'st-btn--small', 'st-btn--lg', keel_malware_fix_button( $fixable, true ) ), keel_allowed_html() );
+					if ( function_exists( 'keel_fscan_fix_button' ) ) {
+						echo wp_kses( str_replace( 'st-btn--small', 'st-btn--lg', keel_fscan_fix_button( $fixable, true ) ), keel_allowed_html() );
 					} else {
 						echo wp_kses( '<a class="st-btn st-btn--lg st-btn--danger-solid" href="' . esc_url( keel_upgrade_url( 'malware' ) ) . '" target="_blank" rel="noopener">' . keel_icon( 'sparkles', 16 ) . '<span>' . esc_html__( 'Clean it with Keel Pro', 'keel-speed-security' ) . '</span></a>', keel_allowed_html() );
 					}
 				}
 				?>
 				<button type="button" class="st-btn st-btn--primary st-btn--lg" data-mw="start"<?php echo $busy ? ' hidden' : ''; ?>><?php echo wp_kses( keel_icon( 'play', 16 ), keel_allowed_html() ); ?><span><?php echo $last ? esc_html__( 'Scan again', 'keel-speed-security' ) : esc_html__( 'Start scanning', 'keel-speed-security' ); ?></span></button>
-				<?php if ( keel_malware_account_root() ) : ?>
-					<label class="st-mwhero__wide" data-mw-widebox<?php echo $busy ? ' hidden' : ''; ?>><input type="checkbox" data-mw-wide<?php checked( 'account' === keel_setting( 'malware_scope' ) ); ?>> <?php esc_html_e( 'Also scan the rest of the hosting account', 'keel-speed-security' ); ?></label>
-				<?php endif; ?>
+				<?php $no_wide = keel_fscan_no_account(); ?>
+					<div class="st-mwide<?php echo $no_wide ? ' is-off' : ''; ?>" data-mw-widebox<?php echo $busy ? ' hidden' : ''; ?>>
+						<label class="st-mwide__switch">
+							<input type="checkbox" role="switch" data-mw-wide autocomplete="off" aria-describedby="keel-mwide-info"<?php disabled( '' !== $no_wide ); ?>>
+							<span class="st-modeswitch__track" aria-hidden="true"><span></span></span>
+							<strong><?php esc_html_e( 'Full scan', 'keel-speed-security' ); ?></strong>
+						</label>
+						<button type="button" class="st-mwide__info" data-mw-info aria-expanded="false" aria-controls="keel-mwide-info" aria-label="<?php esc_attr_e( 'About Full scan', 'keel-speed-security' ); ?>"><?php echo wp_kses( keel_icon( 'info', 16 ), keel_allowed_html() ); ?></button>
+						<span class="st-mwide__pop" id="keel-mwide-info" role="tooltip"><strong><?php esc_html_e( 'Full scan', 'keel-speed-security' ); ?></strong><?php echo $no_wide ? esc_html( $no_wide ) : esc_html__( 'Scans your whole hosting account, including any other sites on it. This takes longer.', 'keel-speed-security' ); ?></span>
+					</div>
 				<button type="button" class="st-btn" data-mw="pause"<?php echo 'running' === $status ? '' : ' hidden'; ?>><span><?php esc_html_e( 'Pause', 'keel-speed-security' ); ?></span></button>
 				<button type="button" class="st-btn st-btn--primary" data-mw="resume"<?php echo 'paused' === $status ? '' : ' hidden'; ?>><span><?php esc_html_e( 'Resume', 'keel-speed-security' ); ?></span></button>
 				<button type="button" class="st-btn st-btn--ghost" data-mw="cancel"<?php echo $busy ? '' : ' hidden'; ?>><span><?php esc_html_e( 'Cancel', 'keel-speed-security' ); ?></span></button>
@@ -2334,7 +2447,7 @@ function keel_malware_hero( $where = 'page' ) {
 			<?php endif; ?>
 
 			<?php if ( $bad ) : ?>
-				<p class="st-mwhero__how"><?php echo wp_kses( keel_icon( 'info', 14 ), keel_allowed_html() ); ?><?php echo function_exists( 'keel_malware_fix_button' ) ? esc_html__( 'Clean removes the bad files to quarantine (you can restore them), replaces changed WordPress and plugin files with the official copy, and takes admin rights from accounts added by malware. Each threat below also has its own button, plus View and Edit.', 'keel-speed-security' ) : esc_html__( 'Open each threat to see the file and the lines that matched, then remove the bad code (or the file) by hand. One-click cleaning is part of Keel Pro.', 'keel-speed-security' ); ?></p>
+				<p class="st-mwhero__how"><?php echo wp_kses( keel_icon( 'info', 14 ), keel_allowed_html() ); ?><?php echo function_exists( 'keel_fscan_fix_button' ) ? esc_html__( 'Clean removes the bad files to quarantine (you can restore them), replaces changed WordPress and plugin files with the official copy, and takes admin rights from accounts added by malware. Each threat below also has its own button, plus View and Edit.', 'keel-speed-security' ) : esc_html__( 'Open each threat to see the file and the lines that matched, then remove the bad code (or the file) by hand. One-click cleaning is part of Keel Pro.', 'keel-speed-security' ); ?></p>
 			<?php endif; ?>
 			<?php if ( $bad && 'overview' === $where ) : ?>
 				<div class="st-mwhero__top5">
@@ -2342,9 +2455,9 @@ function keel_malware_hero( $where = 'page' ) {
 						<div class="st-mwhero__item">
 							<?php echo wp_kses( keel_admin_pill( 'bad', $labels[ $f['severity'] ] ), keel_allowed_html() ); ?>
 							<span><strong><?php echo esc_html( $f['title'] ); ?></strong><code><?php echo esc_html( $f['path'] ); ?></code></span>
-							<?php keel_malware_file_buttons( $f ); ?>
-							<?php if ( function_exists( 'keel_malware_fix_button' ) && in_array( $f['fix'], array( 'repair', 'quarantine', 'neutralize' ), true ) ) : ?>
-								<?php echo wp_kses( keel_malware_fix_button( array( $f['id'] ), false, $f['fix'] ), keel_allowed_html() ); ?>
+							<?php keel_fscan_file_buttons( $f ); ?>
+							<?php if ( function_exists( 'keel_fscan_fix_button' ) && in_array( $f['fix'], array( 'repair', 'quarantine', 'neutralize' ), true ) ) : ?>
+								<?php echo wp_kses( keel_fscan_fix_button( array( $f['id'] ), false, $f['fix'] ), keel_allowed_html() ); ?>
 							<?php endif; ?>
 						</div>
 					<?php endforeach; ?>
@@ -2378,7 +2491,7 @@ function keel_malware_hero( $where = 'page' ) {
 		<?php endif; ?>
 
 		<?php if ( $bad ) : ?>
-			<?php keel_malware_help_ad(); ?>
+			<?php keel_fscan_help_ad(); ?>
 			<div class="st-mwpop" data-mw-pop="<?php echo esc_attr( (string) ( $last['time'] ?? 0 ) ); ?>" hidden>
 				<div class="st-mwpop__card" role="dialog" aria-modal="true" aria-label="<?php esc_attr_e( 'Help with the malware', 'keel-speed-security' ); ?>">
 					<button type="button" class="st-mwpop__x" data-mw-pop-close aria-label="<?php esc_attr_e( 'Close', 'keel-speed-security' ); ?>">&times;</button>
@@ -2391,13 +2504,13 @@ function keel_malware_hero( $where = 'page' ) {
 					</h2>
 					<p><?php esc_html_e( 'You can look at each file and clean it yourself. If you would rather not take any chances, the team behind Keel removes the malware, repairs the site and closes the hole the attacker used.', 'keel-speed-security' ); ?></p>
 					<div class="st-mwpop__actions">
-						<a class="st-btn st-btn--primary st-btn--lg" href="<?php echo esc_url( keel_malware_call_url() ); ?>" data-mp-modal data-mw-pop-close target="_blank" rel="noopener"><?php echo wp_kses( keel_icon( 'phone', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Get help: Book a free call', 'keel-speed-security' ); ?></span></a>
+						<a class="st-btn st-btn--primary st-btn--lg" href="<?php echo esc_url( keel_fscan_call_url() ); ?>" data-mp-modal data-mw-pop-close target="_blank" rel="noopener"><?php echo wp_kses( keel_icon( 'phone', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Get help: Book a free call', 'keel-speed-security' ); ?></span></a>
 						<button type="button" class="st-btn st-btn--lg" data-mw-pop-close><?php esc_html_e( 'I will look at it myself', 'keel-speed-security' ); ?></button>
 					</div>
 				</div>
 			</div>
 		<?php elseif ( 'overview' !== $where || $last ) : ?>
-			<p class="st-mwhero__hint"><?php echo wp_kses( keel_icon( 'phone', 14 ), keel_allowed_html() ); ?><?php esc_html_e( 'Strange redirects, spam pages or a Google warning, but the scan looks clean?', 'keel-speed-security' ); ?> <a href="<?php echo esc_url( keel_malware_call_url() ); ?>" data-mp-modal target="_blank" rel="noopener"><?php esc_html_e( 'Book a free call with our team', 'keel-speed-security' ); ?></a></p>
+			<p class="st-mwhero__hint"><?php echo wp_kses( keel_icon( 'phone', 14 ), keel_allowed_html() ); ?><?php esc_html_e( 'Strange redirects, spam pages or a Google warning, but the scan looks clean?', 'keel-speed-security' ); ?> <a href="<?php echo esc_url( keel_fscan_call_url() ); ?>" data-mp-modal target="_blank" rel="noopener"><?php esc_html_e( 'Book a free call with our team', 'keel-speed-security' ); ?></a></p>
 		<?php endif; ?>
 	</section>
 	<?php
@@ -2408,14 +2521,14 @@ function keel_malware_hero( $where = 'page' ) {
  *
  * @return string
  */
-function keel_malware_call_url() {
+function keel_fscan_call_url() {
 	return add_query_arg( array( 'embed' => 'true', 'theme' => 'dark', 'layout' => 'month_view' ), KEEL_MEETING_URL );
 }
 
 /**
  * Malware removal service box, shown when the scan finds threats.
  */
-function keel_malware_help_ad() {
+function keel_fscan_help_ad() {
 	?>
 	<div class="st-mwhelp">
 		<div class="st-mwhelp__glow" aria-hidden="true"></div>
@@ -2430,7 +2543,7 @@ function keel_malware_help_ad() {
 				<li><?php echo wp_kses( keel_icon( 'check-circle', 15 ), keel_allowed_html() ); ?><?php esc_html_e( 'Passwords, keys and admin accounts reset safely', 'keel-speed-security' ); ?></li>
 			</ul>
 			<div class="st-mwhelp__actions">
-				<a class="st-btn st-btn--lg st-mwhelp__cta" href="<?php echo esc_url( keel_malware_call_url() ); ?>" data-mp-modal target="_blank" rel="noopener"><?php echo wp_kses( keel_icon( 'phone', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Book a free call', 'keel-speed-security' ); ?></span></a>
+				<a class="st-btn st-btn--lg st-mwhelp__cta" href="<?php echo esc_url( keel_fscan_call_url() ); ?>" data-mp-modal target="_blank" rel="noopener"><?php echo wp_kses( keel_icon( 'phone', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Book a free call', 'keel-speed-security' ); ?></span></a>
 				<a class="st-btn st-btn--lg st-mwhelp__alt" href="<?php echo esc_url( 'mailto:' . KEEL_CONTACT_EMAIL . '?subject=' . rawurlencode( 'Malware cleanup: ' . home_url() ) ); ?>"><?php echo wp_kses( keel_icon( 'mail', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Email us', 'keel-speed-security' ); ?></span></a>
 			</div>
 		</div>
@@ -2443,48 +2556,48 @@ function keel_malware_help_ad() {
  *
  * @param array $f Finding.
  */
-function keel_malware_file_buttons( $f ) {
+function keel_fscan_file_buttons( $f ) {
 	if ( ! in_array( $f['kind'], array( 'file', 'mu', 'db' ), true ) ) {
 		return;
 	}
 	echo '<span class="st-mw__btns">';
-	echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_malware_view_url( $f['id'] ) ) . '">' . esc_html__( 'View', 'keel-speed-security' ) . '</a>';
+	echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_fscan_view_url( $f['id'] ) ) . '">' . esc_html__( 'View', 'keel-speed-security' ) . '</a>';
 	if ( 'modified' === ( $f['why'] ?? '' ) ) {
-		echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_malware_view_url( $f['id'], 'diff' ) ) . '">' . esc_html__( 'What changed', 'keel-speed-security' ) . '</a>';
+		echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_fscan_view_url( $f['id'], 'diff' ) ) . '">' . esc_html__( 'What changed', 'keel-speed-security' ) . '</a>';
 	}
-	if ( in_array( $f['kind'], array( 'file', 'mu' ), true ) && empty( $f['too_big'] ) && keel_malware_can_edit() ) {
-		echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_malware_view_url( $f['id'], 'edit' ) ) . '">' . esc_html__( 'Edit', 'keel-speed-security' ) . '</a>';
+	if ( in_array( $f['kind'], array( 'file', 'mu' ), true ) && empty( $f['too_big'] ) && keel_fscan_can_edit() ) {
+		echo '<a class="st-btn st-btn--small" data-mp-modal target="_blank" rel="noopener" href="' . esc_url( keel_fscan_view_url( $f['id'], 'edit' ) ) . '">' . esc_html__( 'Edit', 'keel-speed-security' ) . '</a>';
 	}
 	echo '</span>';
 }
 
 /**
- * Whether files may be edited from the scan results.
+ * Whether files may be edited from the scan results. The editor switch (and DISALLOW_FILE_EDIT) applies here too.
  *
  * @return bool
  */
-function keel_malware_can_edit() {
+function keel_fscan_can_edit() {
 	return false;
 }
 
 /**
  * Panel: Monitoring > Malware scan.
  */
-function keel_panel_malware() {
-	$state    = keel_malware_state();
-	$findings = keel_malware_findings();
+function keel_panel_file_scan() {
+	$state    = keel_fscan_state();
+	$findings = keel_fscan_findings();
 	$status   = (string) ( $state['status'] ?? '' );
-	$can_fix  = function_exists( 'keel_malware_fix_button' );
+	$can_fix  = function_exists( 'keel_fscan_fix_button' );
 	$open     = array_filter( $findings, function ( $f ) { return 'open' === ( $f['status'] ?? 'open' ); } );
-	$bad      = array_filter( $open, function ( $f ) { return keel_malware_rank( $f['severity'] ) >= 3; } );
+	$bad      = array_filter( $open, function ( $f ) { return keel_fscan_rank( $f['severity'] ) >= 3; } );
 
-	keel_malware_hero( 'page' );
+	keel_fscan_hero( 'page' );
 
 	if ( $findings ) {
 		$groups = array(
-			'threats' => array( __( 'Threats', 'keel-speed-security' ), 'alert', function ( $f ) { return 'open' === $f['status'] && keel_malware_rank( $f['severity'] ) >= 3; } ),
-			'decide'  => array( __( 'Needs your decision', 'keel-speed-security' ), 'eye', function ( $f ) { return 'open' === $f['status'] && 2 === keel_malware_rank( $f['severity'] ); } ),
-			'notes'   => array( __( 'Review notes', 'keel-speed-security' ), 'info', function ( $f ) { return 'open' === $f['status'] && keel_malware_rank( $f['severity'] ) <= 1; } ),
+			'threats' => array( __( 'Threats', 'keel-speed-security' ), 'alert', function ( $f ) { return 'open' === $f['status'] && keel_fscan_rank( $f['severity'] ) >= 3; } ),
+			'decide'  => array( __( 'Needs your decision', 'keel-speed-security' ), 'eye', function ( $f ) { return 'open' === $f['status'] && 2 === keel_fscan_rank( $f['severity'] ); } ),
+			'notes'   => array( __( 'Review notes', 'keel-speed-security' ), 'info', function ( $f ) { return 'open' === $f['status'] && keel_fscan_rank( $f['severity'] ) <= 1; } ),
 			'ignored' => array( __( 'Ignored', 'keel-speed-security' ), 'check-circle', function ( $f ) { return 'ignored' === $f['status']; } ),
 		);
 		foreach ( $groups as $key => $group ) {
@@ -2495,7 +2608,7 @@ function keel_panel_malware() {
 			$fixable = array_filter( $rows, function ( $f ) { return in_array( $f['fix'], array( 'repair', 'quarantine', 'neutralize' ), true ); } );
 			$action  = '';
 			if ( 'threats' === $key && $fixable ) {
-				$action = $can_fix ? keel_malware_fix_button( array_keys( $fixable ), true ) : '<a class="st-btn st-btn--small st-btn--primary" href="' . esc_url( keel_upgrade_url( 'malware' ) ) . '" target="_blank" rel="noopener">' . keel_icon( 'sparkles', 16 ) . '<span>' . esc_html__( 'Clean in one click with Keel Pro', 'keel-speed-security' ) . '</span></a>';
+				$action = $can_fix ? keel_fscan_fix_button( array_keys( $fixable ), true ) : '<a class="st-btn st-btn--small st-btn--primary" href="' . esc_url( keel_upgrade_url( 'malware' ) ) . '" target="_blank" rel="noopener">' . keel_icon( 'sparkles', 16 ) . '<span>' . esc_html__( 'Clean in one click with Keel Pro', 'keel-speed-security' ) . '</span></a>';
 			}
 			/* translators: %d: count */
 			keel_admin_card_open( $group[0], $group[1], sprintf( _n( '%d item', '%d items', count( $rows ), 'keel-speed-security' ), count( $rows ) ), $action );
@@ -2504,15 +2617,15 @@ function keel_panel_malware() {
 			}
 			echo '<div class="st-mw__list">';
 			foreach ( array_slice( $rows, 0, 200 ) as $f ) {
-				keel_malware_render_row( $f, $can_fix );
+				keel_fscan_render_row( $f, $can_fix );
 			}
 			echo '</div>';
 			keel_admin_card_close();
 		}
 	}
 
-	if ( function_exists( 'keel_malware_panel_quarantine' ) ) {
-		keel_malware_panel_quarantine();
+	if ( function_exists( 'keel_fscan_panel_quarantine' ) ) {
+		keel_fscan_panel_quarantine();
 	}
 
 	// Coverage.
@@ -2565,9 +2678,9 @@ function keel_panel_malware() {
  * @param array $f Finding.
  * @param bool  $can_fix Cleaning available.
  */
-function keel_malware_render_row( $f, $can_fix ) {
-	$labels = keel_malware_labels();
-	$tone   = keel_malware_rank( $f['severity'] ) >= 3 ? 'bad' : ( 'medium' === $f['severity'] ? 'warn' : 'info' );
+function keel_fscan_render_row( $f, $can_fix ) {
+	$labels = keel_fscan_labels();
+	$tone   = keel_fscan_rank( $f['severity'] ) >= 3 ? 'bad' : ( 'medium' === $f['severity'] ? 'warn' : 'info' );
 	$conf   = array( 'high' => __( 'high confidence', 'keel-speed-security' ), 'medium' => __( 'medium confidence', 'keel-speed-security' ), 'low' => __( 'low confidence', 'keel-speed-security' ) );
 	?>
 	<details class="st-mw__row st-mw__row--<?php echo esc_attr( $tone ); ?>"<?php echo 'bad' === $tone && 'open' === $f['status'] ? ' open' : ''; ?>>
@@ -2585,7 +2698,7 @@ function keel_malware_render_row( $f, $can_fix ) {
 				<pre class="st-mw__evidence"><?php foreach ( $f['evidence'] as $n => $line ) { echo esc_html( str_pad( (string) $n, 5, ' ', STR_PAD_LEFT ) . '  ' . $line ) . "\n"; } ?></pre>
 			<?php endif; ?>
 			<div class="st-mw__actions">
-				<?php keel_malware_file_buttons( $f ); ?>
+				<?php keel_fscan_file_buttons( $f ); ?>
 				<?php if ( 'db' === $f['kind'] && 0 === (int) ( $f['table'] ?? -1 ) ) : ?>
 					<a class="st-btn st-btn--small" href="<?php echo esc_url( (string) get_edit_post_link( (int) explode( ':', $f['ref'] )[1], 'raw' ) ); ?>" target="_blank" rel="noopener"><?php esc_html_e( 'Edit', 'keel-speed-security' ); ?></a>
 				<?php elseif ( 'user' === $f['kind'] ) : ?>
@@ -2593,7 +2706,7 @@ function keel_malware_render_row( $f, $can_fix ) {
 				<?php endif; ?>
 				<?php if ( 'open' === $f['status'] && in_array( $f['fix'], array( 'repair', 'quarantine', 'neutralize' ), true ) ) : ?>
 					<?php if ( $can_fix ) : ?>
-						<?php echo wp_kses( keel_malware_fix_button( array( $f['id'] ), false, $f['fix'] ), keel_allowed_html() ); ?>
+						<?php echo wp_kses( keel_fscan_fix_button( array( $f['id'] ), false, $f['fix'] ), keel_allowed_html() ); ?>
 					<?php else : ?>
 						<a class="st-btn st-btn--small" href="<?php echo esc_url( keel_upgrade_url( 'malware' ) ); ?>" target="_blank" rel="noopener"><?php echo wp_kses( keel_icon( 'sparkles', 14 ), keel_allowed_html() ); ?><span><?php echo esc_html( array( 'repair' => __( 'Repair (Keel Pro)', 'keel-speed-security' ), 'quarantine' => __( 'Quarantine (Keel Pro)', 'keel-speed-security' ), 'neutralize' => __( 'Neutralize (Keel Pro)', 'keel-speed-security' ) )[ $f['fix'] ] ); ?></span></a>
 					<?php endif; ?>
@@ -2615,9 +2728,9 @@ add_action(
 		$section = isset( $_GET['section'] ) ? sanitize_key( $_GET['section'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$cat     = isset( $_GET['cat'] ) ? sanitize_key( $_GET['cat'] ) : 'overview'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( 'toplevel_page_' . KEEL_ADMIN_SLUG === $hook && ( 'malware' === $section || ( 'overview' === $cat && in_array( $section, array( '', 'dashboard' ), true ) ) ) ) {
-			wp_enqueue_script( 'keel-malware', KEEL_URI . '/assets/admin/malware.js', array( 'keel-admin' ), keel_asset_version( 'assets/admin/malware.js' ), true );
+			wp_enqueue_script( 'keel-file-scan', KEEL_URI . '/assets/admin/file-scan.js', array( 'keel-admin' ), keel_asset_version( 'assets/admin/file-scan.js' ), true );
 			wp_localize_script(
-				'keel-malware',
+				'keel-file-scan',
 				'KeelMalware',
 				array(
 					'confirmCancel' => __( 'Cancel the scan? The results of the previous scan stay.', 'keel-speed-security' ),

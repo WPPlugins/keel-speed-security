@@ -363,7 +363,7 @@ function keel_admin_render_tour() {
 						<p class="st-tour__notice-done"><?php echo wp_kses( keel_icon( 'check-circle', 16 ), keel_allowed_html() ); ?><span><?php echo esc_html( sprintf( /* translators: 1: user, 2: date */ __( 'Accepted by %1$s on %2$s.', 'keel-speed-security' ), $notice['user'], wp_date( get_option( 'date_format' ), $notice['time'] ) ) ); ?></span></p>
 					<?php elseif ( function_exists( 'keel_notice_required' ) && ! keel_notice_required() ) : ?>
 					<?php else : ?>
-						<label class="st-check">
+						<label class="st-agree">
 							<input type="checkbox" name="notice_accept" value="1" data-tour-required>
 							<span><?php esc_html_e( 'I understand that Keel is a helper plugin and does not guarantee protection against hackers.', 'keel-speed-security' ); ?></span>
 						</label>

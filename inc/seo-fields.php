@@ -124,7 +124,7 @@ function keel_seo_meta_box( $post ) {
 	$noindex     = (bool) get_post_meta( $post->ID, '_keel_seo_noindex', true );
 
 	// What is used when the fields are empty (shown as placeholders).
-	$auto        = 'auto-draft' !== $post->post_status ? keel_seo_for_post( $post->ID ) : array();
+	$auto        = 'auto-draft' !== $post->post_status ? keel_seo_page_data( $post->ID ) : array();
 	$auto_title  = $auto['title'] ?? ( $post->post_title ? $post->post_title . ' | ' . get_bloginfo( 'name' ) : '' );
 	$auto_desc   = $auto['description'] ?? '';
 	$image_url   = $image ? wp_get_attachment_image_url( $image, 'medium' ) : '';

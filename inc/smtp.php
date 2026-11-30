@@ -21,6 +21,109 @@ function keel_mail_mode() {
 }
 
 /**
+ * Name of an active mail plugin, or ''.
+ *
+ * @return string
+ */
+function keel_mail_plugin() {
+	$names  = array(
+		'wp-mail-smtp'     => 'WP Mail SMTP',
+		'wp-mail-smtp-pro' => 'WP Mail SMTP',
+		'fluent-smtp'      => 'FluentSMTP',
+		'post-smtp'        => 'Post SMTP',
+		'easy-wp-smtp'     => 'Easy WP SMTP',
+		'easy-wp-smtp-pro' => 'Easy WP SMTP',
+		'smtp-mailer'      => 'SMTP Mailer',
+		'gmail-smtp'       => 'Gmail SMTP',
+		'suremails'        => 'SureMail',
+		'mailgun'          => 'Mailgun',
+	);
+	$active = array_merge( (array) get_option( 'active_plugins', array() ), is_multisite() ? array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) ) : array() );
+	foreach ( $active as $file ) {
+		$folder = strtok( (string) $file, '/' );
+		if ( isset( $names[ $folder ] ) ) {
+			return $names[ $folder ];
+		}
+	}
+	return '';
+}
+
+/**
+ * What really sends the site's email: Keel's own connection, another plugin or service, or the
+ * server (PHP mail). Based on how the last email was sent, not only on settings.
+ *
+ * @return array { google | smtp | other | unknown | php, name }.
+ */
+function keel_mail_sender() {
+	$mode = keel_mail_mode();
+	if ( 'php' !== $mode ) {
+		return array( $mode, 'google' === $mode ? 'Google' : 'SMTP' );
+	}
+	$plugin = keel_mail_plugin();
+	$core   = wp_normalize_path( keel_wp_dir() . 'wp-includes/' );
+	try {
+		$own = 0 === strpos( wp_normalize_path( (string) ( new ReflectionFunction( 'wp_mail' ) )->getFileName() ), $core );
+	} catch ( ReflectionException $e ) {
+		$own = true;
+	}
+	if ( ! $own ) { // A plugin replaced wp_mail().
+		return array( 'other', $plugin ? $plugin : __( 'Another mail plugin', 'keel-speed-security' ) );
+	}
+	$seen = (string) get_option( 'keel_mail_seen', '' );
+	if ( in_array( $seen, array( 'mail', 'sendmail', 'qmail' ), true ) ) {
+		return array( 'php', __( 'Server mail', 'keel-speed-security' ) );
+	}
+	if ( '' !== $seen ) {
+		return array( 'other', $plugin ? $plugin : ( 'smtp' === $seen ? 'SMTP' : __( 'Mail service', 'keel-speed-security' ) ) );
+	}
+	return $plugin ? array( 'unknown', $plugin ) : array( 'php', __( 'Server mail', 'keel-speed-security' ) );
+}
+
+// Remember how the last email was sent. Switching a plugin on or off starts again.
+add_action(
+	'wp_mail_succeeded',
+	function () {
+		global $phpmailer;
+		$seen = is_object( $phpmailer ) && isset( $phpmailer->Mailer ) ? substr( sanitize_key( $phpmailer->Mailer ), 0, 30 ) : ''; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+		$seen = '' === $seen ? 'other' : $seen;
+		if ( get_option( 'keel_mail_seen', '' ) !== $seen ) {
+			update_option( 'keel_mail_seen', $seen, false );
+		}
+	},
+	5
+);
+foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $keel_hook ) {
+	add_action(
+		$keel_hook,
+		function () {
+			delete_option( 'keel_mail_seen' );
+		}
+	);
+}
+unset( $keel_hook );
+
+/**
+ * State of the site's email: a problem only when emails fail or Keel's own connection is not finished.
+ *
+ * @return array { ok | warn | bad, name, text }.
+ */
+function keel_mail_state() {
+	list( $type, $name ) = keel_mail_sender();
+	if ( is_array( get_option( 'keel_mail_failing' ) ) ) {
+		return array( 'bad', $name, __( 'Emails are failing', 'keel-speed-security' ) );
+	}
+	if ( 'php' === $type ) {
+		return array( 'ok', $name, __( 'Sent by your server. If emails land in spam, use a mail service.', 'keel-speed-security' ) );
+	}
+	if ( 'unknown' === $type ) {
+		/* translators: %s: plugin */
+		return array( 'ok', $name, sprintf( __( '%s is active. Keel checks how it sends with the next email.', 'keel-speed-security' ), $name ) );
+	}
+	/* translators: %s: plugin or service */
+	return array( 'ok', $name, sprintf( __( 'Sent through %s', 'keel-speed-security' ), $name ) );
+}
+
+/**
  * SMTP is configured well enough to use.
  *
  * @return bool
@@ -87,6 +190,9 @@ if ( keel_setting( 'email_log' ) ) {
 	add_action(
 		'wp_mail_succeeded',
 		function () use ( $keel_mark_email ) {
+			list( $type, $name )                     = keel_mail_sender();
+			$GLOBALS['keel_email_log_extra']         = (array) ( $GLOBALS['keel_email_log_extra'] ?? array() );
+			$GLOBALS['keel_email_log_extra']['via'] = 'other' === $type ? $name : $type;
 			$keel_mark_email( 'sent' );
 		}
 	);
@@ -247,7 +353,8 @@ add_action(
 function keel_mail_label() {
 	switch ( keel_mail_mode() ) {
 		default:
-			return __( 'the server\'s PHP mail function', 'keel-speed-security' );
+			list( $type, $name ) = keel_mail_sender();
+			return 'php' === $type ? __( 'the server\'s PHP mail function', 'keel-speed-security' ) : $name;
 	}
 }
 

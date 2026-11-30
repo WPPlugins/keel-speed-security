@@ -329,6 +329,60 @@ function keel_seo_data() {
 	return $data;
 }
 
+/**
+ * SEO data of a post as its page prints it, with the changes themes and plugins make through `keel_seo_data`.
+ * They look at the current page (is_page(), get_queried_object_id()...), so the post becomes that page for a moment.
+ *
+ * @param int $post_id Post ID.
+ * @return array
+ */
+function keel_seo_page_data( $post_id ) {
+	$data = keel_seo_for_post( $post_id );
+	if ( ! $data || ! keel_seo_enabled() || ! has_filter( 'keel_seo_data' ) ) {
+		return $data;
+	}
+
+	$post    = get_post( $post_id );
+	$is_blog = 'page' === get_option( 'show_on_front' ) && (int) get_option( 'page_for_posts' ) === $post->ID;
+	$query   = new WP_Query();
+	$query->init();
+	$query->query_vars        = $query->fill_query_vars( array( 'page' === $post->post_type ? 'page_id' : 'p' => $post->ID, 'post_type' => 'page' === $post->post_type ? '' : $post->post_type ) );
+	$query->queried_object    = $post;
+	$query->queried_object_id = $post->ID;
+	$query->is_home           = $is_blog;
+	$query->is_posts_page     = $is_blog;
+	$query->is_singular       = ! $is_blog;
+	$query->is_page           = ! $is_blog && 'page' === $post->post_type;
+	$query->is_single         = ! $is_blog && 'page' !== $post->post_type;
+	if ( ! $is_blog ) {
+		$query->posts      = array( $post );
+		$query->post       = $post;
+		$query->post_count = 1;
+	}
+
+	$old = array();
+	foreach ( array( 'wp_query', 'wp_the_query', 'post' ) as $name ) {
+		$old[ $name ] = $GLOBALS[ $name ] ?? null;
+	}
+	// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WordPress' own variables, put back below.
+	$GLOBALS['wp_query']     = $query;
+	$GLOBALS['wp_the_query'] = $query;
+	$GLOBALS['post']         = $post;
+	try {
+		$page = apply_filters( 'keel_seo_data', $data ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals -- Documented in keel_seo_data().
+		$data = is_array( $page ) ? array_merge( $data, $page ) : $data;
+	} catch ( Throwable $e ) {
+		unset( $e ); // A filter that only works on the front end: keep Keel's own data.
+	} finally {
+		foreach ( $old as $name => $value ) {
+			$GLOBALS[ $name ] = $value;
+		}
+	}
+	// phpcs:enable
+
+	return $data;
+}
+
 // Schema.org graph.
 
 /**

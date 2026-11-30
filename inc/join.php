@@ -69,7 +69,7 @@ function keel_render_notice_box( $return ) {
 				<input type="hidden" name="action" value="keel_notice_accept">
 				<input type="hidden" name="_st_return" value="<?php echo esc_attr( $return ); ?>">
 				<?php wp_nonce_field( 'keel_notice_accept' ); ?>
-				<label class="st-check">
+				<label class="st-agree">
 					<input type="checkbox" name="accept" value="1" required>
 					<span><?php esc_html_e( 'I understand that Keel is a helper plugin and does not guarantee protection against hackers.', 'keel-speed-security' ); ?></span>
 				</label>

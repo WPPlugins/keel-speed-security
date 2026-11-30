@@ -129,6 +129,23 @@ function keel_risky_admin_users() {
 }
 
 /**
+ * Accounts that can edit the site and whose public name is their login name. Accounts of the
+ * hosting company are left out: the host manages them.
+ *
+ * @return WP_User[]
+ */
+function keel_exposed_logins() {
+	return array_values(
+		array_filter(
+			get_users( array( 'capability' => 'edit_posts', 'number' => 200 ) ),
+			function ( $user ) {
+				return 0 === strcasecmp( $user->user_login, $user->display_name ) && ! keel_host_admin( $user->user_login, $user->user_email );
+			}
+		)
+	);
+}
+
+/**
  * Email every administrator once per risky account found.
  */
 function keel_check_admin_username() {
@@ -142,13 +159,10 @@ function keel_check_admin_username() {
 	if ( $new ) {
 		$to     = keel_admin_emails();
 		$names  = implode( ', ', wp_list_pluck( array_intersect_key( $risky, array_flip( $new ) ), 'user_login' ) );
-		$site   = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 
 		if ( $to ) {
-			wp_mail(
-				$to,
-				/* translators: %s: site name */
-				sprintf( __( '[%s] Security warning: an account uses the username "admin"', 'keel-speed-security' ), $site ),
+			keel_warn(
+				__( 'An account uses the username "admin"', 'keel-speed-security' ),
 				sprintf(
 					/* translators: 1: usernames, 2: site URL, 3: users URL */
 					__( "This site has a user called: %1\$s\n\nBots try this username first on every WordPress site, so it only takes a guessed password to get in.\n\nFix it in 3 steps:\n1. Create a new user with a unique username and the same role.\n2. Log in as the new user.\n3. Delete the old account and choose \"Attribute all content to\" the new user.\n\nSite: %2\$s\nUsers: %3\$s", 'keel-speed-security' ),
@@ -226,7 +240,17 @@ if ( keel_setting( 'generic_login_errors' ) ) {
 // Hardening toggles.
 
 if ( keel_setting( 'disable_file_edit' ) && ! defined( 'DISALLOW_FILE_EDIT' ) ) {
-	define( 'DISALLOW_FILE_EDIT', true );
+	define( 'DISALLOW_FILE_EDIT', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Core constant.
+}
+
+/**
+ * Whether the theme and plugin file editor is off. The switch also works when wp-config.php sets
+ * DISALLOW_FILE_EDIT to false, so the constant alone does not tell.
+ *
+ * @return bool
+ */
+function keel_file_editor_off() {
+	return keel_setting( 'disable_file_edit' ) || ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) || ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS );
 }
 
 /**
@@ -359,6 +383,33 @@ if ( keel_setting( 'block_user_enum' ) ) {
 		}
 	);
 
+	// Author links, sitemaps and comment classes contain the login name. Author pages already redirect
+	// visitors to the homepage, so nothing is lost.
+	if ( ! keel_headless() ) {
+		add_filter(
+			'author_link',
+			function ( $link ) {
+				return is_admin() || is_user_logged_in() ? $link : home_url( '/' );
+			},
+			99
+		);
+	}
+	add_filter(
+		'wp_sitemaps_add_provider',
+		function ( $provider, $name ) {
+			return 'users' === $name ? false : $provider;
+		},
+		10,
+		2
+	);
+	add_filter( 'wpseo_sitemap_exclude_author', '__return_empty_array', 99 ); // Yoast SEO: the users to list.
+	add_filter(
+		'comment_class',
+		function ( $classes ) {
+			return array_values( array_filter( (array) $classes, function ( $one ) { return 0 !== strpos( (string) $one, 'comment-author-' ); } ) );
+		}
+	);
+
 	// Author names out of oEmbed responses.
 	add_filter(
 		'oembed_response_data',
@@ -383,7 +434,7 @@ function keel_security_header_lines() {
 		'X-Content-Type-Options: nosniff',
 		'X-Frame-Options: SAMEORIGIN',
 		'Referrer-Policy: strict-origin-when-cross-origin',
-		'Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=()',
+		'Permissions-Policy: geolocation=(), microphone=(), camera=()', // No payment=(): it blocks Apple Pay and Google Pay.
 	);
 
 	if ( keel_setting( 'hsts' ) && 0 === strpos( home_url(), 'https://' ) ) {
@@ -465,64 +516,87 @@ function keel_security_checks() {
 	global $wpdb;
 
 	$admins      = get_users( array( 'role' => 'administrator' ) );
-	$admins_app  = array_filter( $admins, 'keel_2fa_user_enabled' );
 	$admins_2fa  = array_filter( $admins, 'keel_2fa_applies' );
 	$admin_login = (bool) keel_risky_admin_users();
+	$shown       = wp_list_pluck( keel_exposed_logins(), 'user_login' );
 
 	$settings = admin_url( 'admin.php?page=' . KEEL_ADMIN_SLUG );
 
-	return array(
+	$checks = array(
 		array(
 			'label' => __( 'Site is served over HTTPS', 'keel-speed-security' ),
+			'todo'  => __( 'The site address does not use HTTPS', 'keel-speed-security' ),
 			'ok'    => 0 === strpos( home_url(), 'https://' ),
 			'help'  => __( 'Once an SSL certificate is installed, change both addresses in Settings > General to https://.', 'keel-speed-security' ),
 			'link'  => admin_url( 'options-general.php' ),
 		),
 		array(
 			'label' => __( 'PHP errors are hidden from visitors', 'keel-speed-security' ),
+			'todo'  => __( 'Visitors can see PHP errors', 'keel-speed-security' ),
 			'ok'    => ! ( defined( 'WP_DEBUG' ) && WP_DEBUG && ( ! defined( 'WP_DEBUG_DISPLAY' ) || WP_DEBUG_DISPLAY ) ),
 			'help'  => __( 'Error messages can reveal file paths. Set WP_DEBUG_DISPLAY to false in wp-config.php on live sites.', 'keel-speed-security' ),
 		),
 		array(
 			'label' => __( 'No user is called "admin" or "administrator"', 'keel-speed-security' ),
+			'todo'  => __( 'A user is called "admin" or "administrator"', 'keel-speed-security' ),
 			'ok'    => ! $admin_login,
-			'help'  => __( 'Bots try these names first. Create a new administrator with a unique name, then delete the old account.', 'keel-speed-security' ),
-			'link'  => admin_url( 'users.php' ),
+			'help'  => __( 'Bots try these names first. Replace the account with one that has a unique name.', 'keel-speed-security' ),
+			'popup' => 'keel-fix-admin',
 		),
 		array(
 			'label' => __( 'Two-factor login protects administrators', 'keel-speed-security' ),
+			'todo'  => __( 'Two-factor login does not protect every administrator', 'keel-speed-security' ),
 			'ok'    => count( $admins ) > 0 && count( $admins_2fa ) === count( $admins ),
 			'help'  => __( 'Turn on two-factor login (and include Administrator if you limited the roles).', 'keel-speed-security' ),
 			'link'  => $settings . '&cat=login&section=twofa',
 		),
 		array(
-			'label' => sprintf( /* translators: 1: count, 2: total */ __( 'Administrators using an authenticator app: %1$d of %2$d', 'keel-speed-security' ), count( $admins_app ), count( $admins ) ),
-			'ok'    => count( $admins ) > 0 && count( $admins_app ) === count( $admins ),
-			'help'  => __( 'Optional. App codes are stronger than email codes, which are only as safe as the mailbox.', 'keel-speed-security' ),
-			'warn'  => true,
-			'link'  => admin_url( 'profile.php#keel-2fa' ),
-		),
-		array(
 			'label' => __( 'The code editor in wp-admin is off', 'keel-speed-security' ),
-			'ok'    => defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT,
-			'help'  => __( 'Turn on "Turn off the code editor in wp-admin".', 'keel-speed-security' ),
+			'todo'  => __( 'The code editor in wp-admin is on', 'keel-speed-security' ),
+			'ok'    => keel_file_editor_off(),
+			'help'  => __( 'With a stolen admin login, the editor could be used to add malicious code.', 'keel-speed-security' ),
+			'on'    => 'disable_file_edit',
+			'button' => __( 'Turn off the editor', 'keel-speed-security' ),
 			'link'  => $settings . '&cat=hardening&section=wordpress',
 		),
 		array(
+			/* translators: %s: names */
+			'label' => $shown ? sprintf( __( 'Public name is the same as the login name: %s', 'keel-speed-security' ), implode( ', ', array_slice( $shown, 0, 5 ) ) . ( count( $shown ) > 5 ? '…' : '' ) ) : __( 'Public names are different from login names', 'keel-speed-security' ),
+			'ok'    => ! $shown,
+			'warn'  => true,
+			'help'  => __( 'Where the site shows author names, bots can read the login name too. Choose other public names; everyone keeps logging in the same way.', 'keel-speed-security' ),
+			'popup' => 'keel-fix-names',
+		),
+		array(
 			'label' => __( 'Database table prefix is not the default "wp_"', 'keel-speed-security' ),
+			'todo'  => __( 'The database table prefix is the default "wp_"', 'keel-speed-security' ),
 			'ok'    => 'wp_' !== $wpdb->prefix,
-			'help'  => __( 'Makes automated database attacks harder. Choose a custom prefix when installing new sites.', 'keel-speed-security' ),
+			'help'  => __( 'Optional. Makes some automated database attacks harder. The tool makes a backup of the database first.', 'keel-speed-security' ),
+			'warn'  => true,
+			'link'  => is_multisite() ? '' : $settings . '&cat=hardening&section=tools',
 		),
 		array(
 			'label' => sprintf( /* translators: %s: PHP version */ __( 'PHP %s still gets security updates', 'keel-speed-security' ), PHP_VERSION ),
+			'todo'  => sprintf( /* translators: %s: PHP version */ __( 'PHP %s no longer gets security updates', 'keel-speed-security' ), PHP_VERSION ),
 			'ok'    => version_compare( PHP_VERSION, '8.1', '>=' ),
 			'help'  => __( 'Ask your host to switch to PHP 8.1 or newer.', 'keel-speed-security' ),
 		),
 		array(
 			'label' => __( 'Wrong-password lockout is on', 'keel-speed-security' ),
+			'todo'  => __( 'Wrong-password lockout is off', 'keel-speed-security' ),
 			'ok'    => (bool) keel_setting( 'limit_login_enabled' ),
-			'help'  => __( 'Turn on "Lock out after wrong passwords".', 'keel-speed-security' ),
+			'help'  => __( 'Without it, bots can try as many passwords as they want.', 'keel-speed-security' ),
+			'on'    => 'limit_login_enabled',
+			'button' => __( 'Turn on the lockout', 'keel-speed-security' ),
 			'link'  => $settings . '&cat=firewall&section=lockouts',
 		),
 	);
+
+	// What is missing says what is wrong ("todo"), not how it should be.
+	foreach ( $checks as $i => $check ) {
+		if ( ! $check['ok'] && isset( $check['todo'] ) ) {
+			$checks[ $i ]['label'] = $check['todo'];
+		}
+	}
+	return $checks;
 }
