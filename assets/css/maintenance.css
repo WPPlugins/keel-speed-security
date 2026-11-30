@@ -1,0 +1,9 @@
+/* Keel maintenance page. */
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f7f9;color:#111827;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;text-align:center}
+main{max-width:520px}
+img{max-width:200px;max-height:80px;width:auto;height:auto;margin:0 auto 32px;display:block}
+.name{font-size:22px;font-weight:700;margin-bottom:32px}
+h1{margin:0 0 12px;font-size:clamp(28px,5vw,40px);line-height:1.2;letter-spacing:-.02em}
+p{margin:0;color:#4b5563;font-size:18px}
+.bar{width:56px;height:4px;border-radius:4px;background:#111827;margin:28px auto 0;opacity:.15}

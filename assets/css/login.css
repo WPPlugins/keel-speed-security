@@ -1,0 +1,7 @@
+/* Keel branded login page. */
+body.login { background: #f4f5f7; }
+.login form { border: 0; border-radius: 12px; box-shadow: 0 10px 30px rgba(16, 24, 40, .08); padding: 28px 28px 32px; }
+.login form .input { border-radius: 8px; padding: 6px 12px; }
+.login .button-primary { background: #111827; border-color: #111827; border-radius: 8px; padding: 0 18px; }
+.login .button-primary:hover, .login .button-primary:focus { background: #374151; border-color: #374151; }
+.login #nav a, .login #backtoblog a { color: #4b5563; }

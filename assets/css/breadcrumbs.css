@@ -1,0 +1,4 @@
+/* Keel breadcrumbs: minimal layout, themes can override .keel-breadcrumbs freely. */
+.keel-breadcrumbs ol{display:flex;flex-wrap:wrap;gap:.4em;margin:0;padding:0;list-style:none}
+.keel-breadcrumbs li{display:inline-flex;gap:.4em;margin:0}
+.keel-breadcrumbs__sep{opacity:.5}

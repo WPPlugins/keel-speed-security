@@ -1,0 +1,227 @@
+=== Keel Speed & Security ===
+Contributors: wptoheadless
+Tags: security, cache, performance, seo, firewall
+Requires at least: 6.9
+Tested up to: 7.1
+Requires PHP: 7.4
+Stable tag: 1.2.6
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+
+Page cache, firewall, login security, SEO and site health in one plugin, with plain-language settings. Replaces 6 to 8 plugins.
+
+== Description ==
+
+**Keel keeps WordPress fast, safe and found, from one calm screen.**
+
+Most sites run a cache plugin, a security plugin, an SEO plugin, an SMTP plugin, a redirect plugin and a few more. Each has its own screens, its own updates and its own ways to conflict with the others. Keel does the core of all of them, and explains every setting in plain words right next to it.
+
+Not sure where to start? **Simple mode** shows a handful of big On/Off cards. The **welcome tour** sets up the basics in two minutes. Every Monday, a **short email** tells you what happened on your site.
+
+= Speed =
+
+* **Page cache** that serves ready-made pages, with automatic clearing when you publish
+* **Browser cache** rules for images, fonts, CSS and JavaScript
+* **Lazy loading** for images, iframes and videos, with the hero image loaded first
+* **Clean-up** of what WordPress adds by default: the emoji script, jQuery Migrate, block editor styles, unused header links, hidden photo data on upload, and more
+* **Database clean-up**: revisions, drafts, spam, expired transients
+
+= Security =
+
+* **Firewall**: blocks probing for sensitive files and bad bots, logs known attack patterns, with automatic temporary and permanent bans
+* **Login protection**: hide the login page at an address only you know, limit attempts, two-step login by email, refuse leaked passwords (opt-in), honeypot
+* **Form protection** for comments and your site's own forms, without a captcha
+* **Hardening**: security headers, hide the WordPress version, block user enumeration, turn off XML-RPC, disable file editing, and more
+* **Threat scan** (off until you switch it on): checks WordPress, your plugins and your theme against the WPVulnerability database every 6 hours and emails you when something has a known hole
+* **Malware scan**: reads every file and the database for backdoors, web shells, hidden code, PHP hidden in uploads or images, hidden spam links, search-engine redirects, card skimmers and crypto miners. WordPress core and WordPress.org plugin files are checked against the official checksums. Each finding has a severity and a confidence level, the evidence lines, and "View what changed" against the official file. A coverage list shows what could not be checked
+* **Administrator watch**: every 5 minutes, catches an administrator added straight into the database (how malware gets back in) and emails you
+* **Security and activity log** with filters by event; you choose how long entries are kept
+
+= SEO =
+
+* **SEO box** on every page and post: title, description and a live Google preview
+* **Basic schema** (Organization, WebSite, Breadcrumbs) and canonical tags
+* **SEO checklist** for each page
+* **Redirects** and a **404 log**, so you can fix broken links in a click
+
+= Monitoring and tools =
+
+* **Weekly email** with what Keel blocked, what changed and what needs a look
+* **Updates check** and **PHP error emails** (once per error, not hundreds)
+* **Email log** so you can see whether your site's emails were sent
+* **Manual database backup** and download
+* **Maintenance mode**, **duplicate posts**, **turn comments off** sitewide
+* **Security tools**: change the admin user ID, change the database table prefix, file permissions check, new security keys
+
+= Keel Pro =
+
+Everything in this plugin is free and works fully, on any number of sites; nothing in it is locked or needs a key. [Keel Pro](https://keelwp.com/pricing/) is a separate plugin, sold on keelwp.com and not included here. It adds the parts that need more server work or are made for busy and professional sites: WebP images, minify and delay JavaScript, Redis and REST API cache, sitemap and IndexNow, Open Graph tags, login links, trusted devices, authenticator apps, country blocking, public blocklists, one-click malware cleaning (quarantine, official repair) and scheduled malware scans, daily file checks, broken link checks, scheduled backups to S3, SMTP and Gmail sending and for agencies the Keel Agency Hub to manage every client site from one place.
+
+Want to see where your site stands first? Run the [free site check](https://keelwp.com/site-check/): over 40 checks for security, speed and SEO in about 20 seconds.
+
+Keel is made by [WpToHeadless](https://www.wptoheadless.com/).
+
+== External services ==
+
+Keel works on your own server. It contacts the services below only for the feature named, and only in the situation described. Everything that runs on its own (without you pressing a button) is off until you switch it on.
+
+* **WPVulnerability** (https://www.wpvulnerability.net/), a free database of known WordPress vulnerabilities. Used by the Threat scan (Monitoring › Threat scan). It is off by default. When you switch on "Scan automatically", or press "Scan now", Keel sends the slugs and version numbers of WordPress, your plugins and your theme (one request each) and receives the known vulnerabilities for them. With "Scan automatically" on this happens every 6 hours. No personal data and no site address are sent. [Privacy](https://www.wpvulnerability.com/privacy/) · [Terms (data license)](https://www.wpvulnerability.com/license/)
+* **Google Safe Browsing** (https://safebrowsing.googleapis.com/), Google's list of unsafe sites. Only when the threat scan runs and you have added your own Safe Browsing API key: Keel sends your site's address to check that Google does not list it as unsafe. [Terms](https://developers.google.com/safe-browsing/terms) · [Privacy](https://policies.google.com/privacy)
+* **WordPress.org** (https://wordpress.org/). Used by the Malware scan, only when you start a scan. Keel downloads the official checksums of your WordPress version and of your WordPress.org plugins (api.wordpress.org, downloads.wordpress.org) to tell untouched files from changed ones. When you press "What changed" on a finding, it downloads the official copy of that one file (core.svn.wordpress.org or plugins.svn.wordpress.org). Only the WordPress version, the plugin slugs and versions and the file path are sent. [Privacy](https://wordpress.org/about/privacy/)
+* **Have I Been Pwned – Pwned Passwords** (https://haveibeenpwned.com/Passwords). Only when you switch on "Refuse passwords that have leaked online" (off by default). When someone sets a new password, Keel sends the first 5 characters of its SHA-1 hash (never the password) to api.pwnedpasswords.com and compares the answer on your server (k-anonymity). [Terms](https://haveibeenpwned.com/TermsOfUse) · [Privacy](https://haveibeenpwned.com/Privacy)
+* **Cal.com** (https://cal.com/), booking calendar of the Keel team. Only when you click "Book a call" (Keel sidebar, help box): the calendar of app.eu.cal.com opens in a popup and Cal.com receives what any visitor's browser sends (IP address, browser) plus what you type into the booking form. Nothing is loaded before you click. [Terms](https://cal.com/terms) · [Privacy](https://cal.com/privacy)
+* **Keel hub (keelwp.com, or your agency's own hub)**. Only if you choose to join a hub (welcome tour, Overview or Setup › Hub connection); off by default, and until you join nothing is sent. Once joined, Keel sends a daily report (site address and name, WordPress, PHP, theme and plugin versions, Keel settings, security checks, security and activity log events, malware scan results with the lines of code that were flagged, administrator accounts and the site owner's email) and instant alerts, so you can see your sites in one place and share bans between them. The hub only receives data: it cannot change anything on your site. Page and database content is never sent, flagged lines of configuration files are left out, and values that look like passwords, keys or email addresses are masked in the other flagged lines. While joined (to either hub), Keel also downloads from keelwp.com a list of file fingerprints the Keel team confirmed as false alarms, so the malware scan stops reporting them; when you press "Ignore (it is fine)" on a finding, its flagged lines are sent so the Keel team can review it. Leaving the hub stops it, and `define( 'KEEL_HUB_OFF', true );` in wp-config.php switches every hub connection off. [Terms](https://keelwp.com/terms/) · [Privacy](https://keelwp.com/privacy/)
+
+== Installation ==
+
+= Install Keel =
+
+1. In WordPress, go to **Plugins › Add New**, search for **Keel Speed & Security**, press **Install Now**, then **Activate**.
+2. Or upload the zip file: **Plugins › Add New › Upload Plugin**, choose the file, press **Install Now**, then **Activate**.
+
+You need WordPress 6.9 or newer and PHP 7.4 or newer. If you already use a cache or security plugin, do not run the same feature in both: leave it off in one of them.
+
+= Guided setup: the welcome tour =
+
+The welcome tour opens after you activate Keel. Nothing in it is saved until you press **Finish setup**.
+
+1. **Choose your view.** *Simple* shows a few big On/Off switches and takes about a minute. *Full control* shows every setting and goes through each area with you (3 to 5 minutes).
+2. **In Full control, choose the email for reports and alerts and the kind of site** you have. Keel suggests settings that suit it, and you can change every one of them.
+3. **In Full control, go through the areas** (speed, caching, SEO, login, firewall and more) and switch on what you want.
+4. **Decide about the Keel Hub.** It is optional. If you do not join, nothing is sent to it.
+5. **Check the summary** and press **Finish setup**.
+
+You can run the tour again at any time under **Keel › Setup › Welcome tour**. For a shorter setup in Full control, use **Keel › Setup › Quick setup**: choose the kind of site, *Recommended* or *Strict* security, and how the site appears in Google. It can also add your own IP address to "Always allow" so strict settings cannot lock you out. That box is not ticked; tick it only on a fixed home or office connection.
+
+= Default install: if you skip the tour =
+
+Keel works with its default settings as soon as it is active.
+
+**On by default:**
+
+* **Login:** addresses are blocked after too many failed logins, with a hidden bot trap, new-device emails and alerts about new administrators
+* **Firewall:** blocks file scanning, hacking tools and fake usernames, and protects forms from spam
+* **Hardening:** security headers. XML-RPC, the WordPress code editor, the Customizer and "Additional CSS" are turned off, and usernames and the WordPress version are hidden. **If your theme uses the Customizer, switch it back on under Hardening**
+* **Speed and SEO:** lazy loading, the main image loads first, SEO tags and breadcrumbs for Google
+* **Monitoring:** activity and security logs, administrator watch, outdated software list, error emails and the weekly summary
+
+**Off until you switch it on:** page cache, browser cache rules, two-step login, the hidden login address, the leaked-password check, the automatic threat scan and the Keel Hub. The malware scan runs when you start it.
+
+= After setup =
+
+1. Open a few pages in a private window, including your forms and checkout, to check that everything looks and works as it should.
+2. Under **Keel › Site tools › Email delivery**, send a test email, to check that password resets and login codes arrive.
+3. If you hide the login page, save the new address before you log out.
+4. Open **Keel › Overview** to see your security score and what still needs attention.
+
+= Removing Keel =
+
+Deactivating Keel keeps your settings. Deleting it (**Plugins › Delete**) removes its settings and database tables, unless Keel Pro is also installed, because the two share them.
+
+== Frequently Asked Questions ==
+
+= What is the difference between Keel and Keel Pro? =
+
+Keel (this plugin) is complete on its own and never asks for a key. Keel Pro is a separate plugin sold on [keelwp.com](https://keelwp.com/pricing/) that replaces Keel and keeps your settings. It adds WebP images, minify and delayed scripts, Redis and REST API caches, an XML sitemap and IndexNow, share previews and rich results, authenticator apps and login links, rate limits, attack blocking and country blocking, protection for form plugins and WooCommerce, scheduled and cloud backups, SMTP and Gmail sending, one-click malware cleaning and scheduled scans, and the Keel Hub for agencies. Keel shows a short, dismissible tip about Keel Pro at the bottom of a few related sections; "Hide all tips" removes them for good.
+
+= Can I use Keel together with my cache or security plugin? =
+
+Yes. Keel only does what you switch on. Turn off the same feature in the other plugin (or in Keel), so two caches or two firewalls never run at once.
+
+= Will Keel slow my site down? =
+
+No. Keel loads only the parts you switch on, and most of its work happens before WordPress builds the page. With the page cache on, most sites get noticeably faster.
+
+= I locked myself out. What now? =
+
+Add `define( 'KEEL_DISABLE_CUSTOM_LOGIN', true );` to wp-config.php to turn off the hidden login address, or rename the plugin folder over FTP to switch Keel off. Full rescue steps are in the docs: https://keelwp.com/docs/
+
+= Does Keel work on multisite? =
+
+Yes. Keel works on every site of a network, each with its own settings.
+
+= Does Keel work with Nginx? =
+
+Yes. Rules that need .htaccess show "Not used here" on Nginx, and Keel tells you what to add to your server config if you want them.
+
+= Is there a free site check? =
+
+Yes: https://keelwp.com/site-check/ checks any public site for security, speed and SEO in about 20 seconds, without installing anything.
+
+== Screenshots ==
+
+1. Overview: malware scan, security score, threats stopped and updates at a glance.
+2. Simple mode: big On/Off cards, nothing else.
+3. Every setting is explained in plain words next to it.
+4. Firewall: who is blocked for now and who is banned for good.
+5. Threat scan: known vulnerabilities in WordPress, plugins and themes.
+6. SEO: titles, schema, breadcrumbs and AI crawler rules.
+
+== Changelog ==
+
+= 1.2.6 =
+* Privacy: when a site has joined a hub, flagged lines from the database and from configuration files are no longer sent, and values that look like passwords, keys or email addresses are masked in the other flagged lines.
+* The "Join the Hub" screens say that malware scan results include the flagged lines of code.
+
+= 1.2.5 =
+* Keel Pro: social share tags use the full language code that Facebook and LinkedIn expect (ja_JP instead of ja).
+
+= 1.2.4 =
+* An account attacked from many addresses is no longer paused, so its owner is never locked out. Instead, the addresses that took part are blocked, and for the block length every new address that gets that account's password wrong is blocked on the first try (a new network in a country the owner logs in from: on the second). The owner's trusted devices and the networks they logged in from keep the normal limit, and the owner gets an email.
+* Fewer false "Stolen session" alarms: when the same browser comes back from the same network with a new device cookie (cleared cookies, browser privacy limits), the session follows it instead of ending.
+
+= 1.2.3 =
+* Malware scan reads this WordPress folder by default. Tick "Also scan the rest of the hosting account" next to the scan button for one wider scan, or choose it in the settings for scheduled scans.
+* Fewer false alarms: images are only flagged when real PHP code is inside them (compressed images can contain "<?=" by chance), a URL in a code comment no longer counts as loading remote code, and files of other WordPress sites in the hosting account are checked against the official WordPress and plugin files first.
+* Findings the Keel team confirmed as false alarms are no longer reported (sites joined to the hub download the list twice a day). "Ignore (it is fine)" tells the Keel team, and alerts include the flagged lines.
+* Quick setup asks whether to add your IP address to "Always allow" (unticked; only on a fixed connection), so strict settings cannot lock you out.
+
+= 1.2.2 =
+* The password check on the "reset password" screen only runs for forms that carry Keel's security token (nonce).
+* Code for captcha services that only Keel Pro uses was removed from this plugin.
+
+= 1.2.1 =
+* Needs WordPress 6.9 or newer. Lazy loading, HTML minify, hero preload and the page cache now use WordPress' own template output buffer.
+* All screens escape their output when it is printed, and every database query passes table and column names through placeholders.
+* Admin tools check their nonce and permission in the request that reads the form.
+* Folder locations come from WordPress functions or one small helper file.
+
+= 1.2.0 =
+* Keel's functions, options and data now use the prefix keel_ (was mp_). Settings, logs, bans and page data of earlier versions are moved over automatically on the first load.
+* The threat scan and the leaked-password check are now off until you switch them on.
+* Nothing in the plugin is locked: settings for Keel Pro (a separate plugin) are no longer shown here.
+* Remote updates from the Keel hub are removed; the hub only receives reports.
+* The page cache drop-in is now a fixed file that reads plain JSON settings.
+* The security-keys tool no longer keeps a copy of wp-config.php; it checks the new file for errors before writing.
+* Styles and scripts of the login page, maintenance page, breadcrumbs, email viewer and file viewer are loaded as files through WordPress.
+* Keel's menu sits after Settings in wp-admin.
+* Settings saved outside the settings page are checked against their type.
+
+= 1.1.16 =
+* New: Malware scan (Monitoring › Malware scan, and the first card on the Overview). Reads every file and the database for backdoors, web shells, hidden code, PHP in uploads or images, hidden iframes, redirects, spam links, card skimmers and crypto miners.
+* WordPress core and WordPress.org plugin files are checked against the official checksums, Keel's own files against the checksums it ships with. Changed files show "What changed".
+* Scans the whole hosting account by default, the database, scheduled tasks, must-use plugins, drop-ins and administrators.
+* Severity and confidence for each finding, the lines that matched, View, Edit (with a syntax check) and Ignore. Live progress, pause and resume, recent scans, "Check one file".
+* New: Administrator watch. An administrator added outside WordPress is reported within 5 minutes.
+* Fix: saving files from background requests could stop with a PHP error on some hosts.
+* Fix: the sidebar box was cut off when many menu groups were open.
+
+= 1.1.8 =
+* First release on WordPress.org.
+
+== Upgrade Notice ==
+
+= 1.2.6 =
+First release on WordPress.org.
+
+= 1.2.1 =
+Needs WordPress 6.9. Security and code-quality update.
+
+= 1.2.0 =
+New keel_ prefix (your data is moved automatically); threat scan and leaked-password check are now opt-in.
+
+= 1.1.16 =
+Adds a malware scan (first on the Overview) and the administrator watch.
+
+= 1.1.8 =
+General improvements.
