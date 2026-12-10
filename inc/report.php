@@ -130,7 +130,7 @@ function keel_report_body() {
  */
 function keel_report_send( $reset = true ) {
 	$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
-	$sent = wp_mail(
+	$sent = keel_mail(
 		keel_report_recipients(),
 		/* translators: %s: site name */
 		sprintf( __( '[%s] Weekly security summary', 'keel-speed-security' ), $site ),

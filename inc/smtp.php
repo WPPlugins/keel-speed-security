@@ -372,7 +372,7 @@ function keel_smtp_test( $to ) {
 	add_action( 'wp_mail_failed', $capture );
 
 	$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
-	$ok   = wp_mail(
+	$ok   = keel_mail(
 		$to,
 		/* translators: %s: site name */
 		sprintf( __( 'Test email from %s', 'keel-speed-security' ), $site ),

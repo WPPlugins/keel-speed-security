@@ -4,7 +4,7 @@ Tags: security, cache, performance, seo, firewall
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.7
+Stable tag: 1.2.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -70,7 +70,7 @@ Keel works on your own server. It contacts the services below only for the featu
 * **WordPress.org** (https://wordpress.org/). Used by the Malware scan, only when you start a scan. Keel downloads the official checksums of your WordPress version and of your WordPress.org plugins (api.wordpress.org, downloads.wordpress.org) to tell untouched files from changed ones. When you press "What changed" on a finding, it downloads the official copy of that one file (core.svn.wordpress.org or plugins.svn.wordpress.org). Only the WordPress version, the plugin slugs and versions and the file path are sent. [Privacy](https://wordpress.org/about/privacy/)
 * **Have I Been Pwned – Pwned Passwords** (https://haveibeenpwned.com/Passwords). Only when you switch on "Refuse passwords that have leaked online" (off by default). When someone sets a new password, Keel sends the first 5 characters of its SHA-1 hash (never the password) to api.pwnedpasswords.com and compares the answer on your server (k-anonymity). [Terms](https://haveibeenpwned.com/TermsOfUse) · [Privacy](https://haveibeenpwned.com/Privacy)
 * **Cal.com** (https://cal.com/), booking calendar of the Keel team. Only when you click "Book a call" (Keel sidebar, help box): the calendar of app.eu.cal.com opens in a popup and Cal.com receives what any visitor's browser sends (IP address, browser) plus what you type into the booking form. Nothing is loaded before you click. [Terms](https://cal.com/terms) · [Privacy](https://cal.com/privacy)
-* **Keel hub (keelwp.com, or your agency's own hub)**. Only if you choose to join a hub (welcome tour, Overview or Setup › Hub connection); off by default, and until you join nothing is sent. Once joined, Keel sends a daily report (site address and name, WordPress, PHP, theme and plugin versions, Keel settings, security checks, security and activity log events, malware scan results with the lines of code that were flagged, administrator accounts and the site owner's email) and instant alerts, so you can see your sites in one place and share bans between them. The hub only receives data: it cannot change anything on your site. Page and database content is never sent, flagged lines of configuration files are left out, and values that look like passwords, keys or email addresses are masked in the other flagged lines. The report also has a fingerprint (SHA-256) of the address that gets this site's warnings. If the hub sends its own alerts to that same address, Keel sends it the messages of the daily email (warnings with their details, such as PHP error messages, and the weekly summary), and the hub emails them together with those of your other sites. While joined (to either hub), Keel also downloads from keelwp.com a list of file fingerprints the Keel team confirmed as false alarms, so the malware scan stops reporting them; when you press "Ignore (it is fine)" on a finding, its flagged lines are sent so the Keel team can review it. Leaving the hub stops it, and `define( 'KEEL_HUB_OFF', true );` in wp-config.php switches every hub connection off. [Terms](https://keelwp.com/terms/) · [Privacy](https://keelwp.com/privacy/)
+* **Keel hub (keelwp.com, or your agency's own hub)**. Only if you choose to join a hub (welcome tour, Overview or Setup › Hub connection); off by default, and until you join nothing is sent. Once joined, Keel sends a daily report (site address and name, WordPress, PHP, theme and plugin versions, Keel settings, security checks, security and activity log events, malware scan results with the lines of code that were flagged, administrator accounts and the site owner's email) and instant alerts, so you can see your sites in one place and share bans between them. The addresses banned on one site, with the reason, go to the hub; the other sites get only the addresses, never the reason or the site. The hub only receives data: it cannot change anything on your site. Page and database content is never sent, flagged lines of configuration files are left out, and values that look like passwords, keys or email addresses are masked in the other flagged lines. The report also has a fingerprint (SHA-256) of the address that gets this site's warnings. If the hub sends its own alerts to that same address, Keel sends it the messages of the daily email (warnings with their details, such as PHP error messages, and the weekly summary), and the hub emails them together with those of your other sites. While joined (to either hub), Keel also downloads from keelwp.com a list of file fingerprints the Keel team confirmed as false alarms, so the malware scan stops reporting them; when you press "Ignore (it is fine)" on a finding, its flagged lines are sent so the Keel team can review it. Leaving the hub stops it, and `define( 'KEEL_HUB_OFF', true );` in wp-config.php switches every hub connection off. [Terms](https://keelwp.com/terms/) · [Privacy](https://keelwp.com/privacy/)
 
 == Installation ==
 
@@ -159,6 +159,20 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 
 == Changelog ==
 
+= 1.2.10 =
+* The pictures in Keel's emails now travel inside the email, so they also show in Yahoo Mail, Outlook and other apps that could not load them from your site.
+
+= 1.2.9 =
+* Keel's emails have a new design with pictures from your own site. Emails to your users, such as login codes, show your site's name and no Keel logo. A plain-text copy is always included, and only links to your own site can be clicked.
+* "Support Keel" has a fixed place in Keel's menu, and at the top in Simple mode.
+* Badge: "Earn a commission with my badge". Create an account on keelwp.com, join the partner program and paste your code. Keel Pro with your own key connects the license owner's account automatically. Ticking it accepts the partner program terms; if you used the partner option in 1.2.8, tick it again.
+
+= 1.2.8 =
+* Privacy: shared bans only contain the address. Why and on which site it was banned is no longer saved on other sites, and details saved by earlier versions are erased.
+* Shared bans are checked every 15 minutes (was every hour), and soon after someone is refused because of one, so a lifted ban ends sooner.
+* New, off by default: a small "Protected by Keel" badge (Overview > Support Keel, or Site tools), below the footer, in a corner or with [keel_badge]. Partner program members can use their partner link; the badge then says "Referral link".
+* Plugins screen: links to the docs, support and booking a call.
+
 = 1.2.7 =
 * Fixed a crash ("Undefined constant KEEL_SETTINGS_OPTION") when a page was opened while Keel was being updated.
 * Opening the hidden login page has its own limit: 3 times within an hour blocks the address (you can change or switch this off). It no longer counts as a wrong password or a file probe, and addresses where someone who can edit the site logged in during the last 30 days are not blocked by it.
@@ -237,6 +251,12 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 * First release on WordPress.org.
 
 == Upgrade Notice ==
+
+= 1.2.9 =
+Privacy for shared bans (from 1.2.8) and an easier "Support Keel" badge, still off by default.
+
+= 1.2.8 =
+Privacy: why and where an address was banned is no longer saved on your other sites.
 
 = 1.2.7 =
 Fixes a crash while updating and unfair blocks on the login page. One email a day.

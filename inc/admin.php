@@ -227,7 +227,7 @@ function keel_admin_tools() {
 		} ),
 		'keel_test_email'         => array( 'login', 'twofa', function ( $post ) {
 			$user = wp_get_current_user();
-			$sent = wp_mail(
+			$sent = keel_mail(
 				$user->user_email,
 				/* translators: %s: site name */
 				sprintf( __( 'Test email from %s', 'keel-speed-security' ), wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) ),
@@ -382,6 +382,25 @@ function keel_admin_tools() {
 			}
 			keel_setting_update( $key, 1 );
 			return 'health_on';
+		} ),
+		'keel_badge_save'         => array( 'tools', 'badge', function ( $post ) {
+			$on     = ! empty( $post['badge_on'] );
+			$values = array(
+				'badge_on'   => $on ? 1 : 0,
+				'badge_partner' => empty( $post['badge_partner'] ) ? 0 : 1,
+			);
+			if ( isset( $post['badge_code'] ) ) { // Not there when the account is connected with the key.
+				$values['badge_code'] = sanitize_text_field( (string) $post['badge_code'] );
+			}
+			$place = sanitize_key( (string) ( $post['badge_place'] ?? '' ) );
+			if ( isset( keel_settings_fields()['badge_place']['options'][ $place ] ) ) {
+				$values['badge_place'] = $place;
+			}
+			keel_settings_apply( $values );
+			if ( $on && keel_section_disabled( 'tools', 'badge' ) ) {
+				keel_set_disabled_sections( array_diff( keel_disabled_sections(), array( 'tools/badge' ) ) );
+			}
+			return $on ? 'badge_on' : 'badge_off';
 		} ),
 		'keel_health_names'       => array( 'hardening', 'health', function ( $post ) {
 			list( $saved, $error ) = keel_health_save_names( isset( $post['names'] ) && is_array( $post['names'] ) ? $post['names'] : array() );
@@ -548,6 +567,8 @@ function keel_admin_notices() {
 		'simple_saved'     => array( 'ok', __( '%m: settings saved.', 'keel-speed-security' ) ),
 		'scan_done'        => array( 'ok', __( 'Scan finished.', 'keel-speed-security' ) ),
 		'health_on'        => array( 'ok', __( 'Done. This is fixed now.', 'keel-speed-security' ) ),
+		'badge_on'         => array( 'ok', __( 'Saved. The Keel badge is on. Thank you for your support!', 'keel-speed-security' ) ),
+		'badge_off'        => array( 'ok', __( 'Saved. The Keel badge is off.', 'keel-speed-security' ) ),
 		'health_names'     => array( 'ok', /* translators: %s: count */ __( '%s public name(s) changed. Login names stay the same.', 'keel-speed-security' ) ),
 		'user_unlocked'    => array( 'ok', __( 'Account unlocked.', 'keel-speed-security' ) ),
 		'tool_failed'      => array( 'bad', '%m' ),
@@ -568,7 +589,7 @@ function keel_admin_notices() {
 		'mail_resend_failed' => array( 'bad', __( 'Could not send it again: %m', 'keel-speed-security' ) ),
 		'notice_ok'        => array( 'ok', __( 'Thank you. The notice is accepted.', 'keel-speed-security' ) ),
 		'notice_needed'    => array( 'bad', __( 'Tick the box to confirm you have read the notice.', 'keel-speed-security' ) ),
-		'hub_joined'       => array( 'ok', __( 'Welcome to the Hub! A first full report is on its way, and shared bans start within the hour.', 'keel-speed-security' ) ),
+		'hub_joined'       => array( 'ok', __( 'Welcome to the Hub! A first full report is on its way, and shared bans start within minutes.', 'keel-speed-security' ) ),
 		'hub_left'         => array( 'ok', function_exists( 'keel_telemetry_basic_on' ) && ! keel_telemetry_basic_on() ? __( 'This site left the Hub. Nothing is sent any more.', 'keel-speed-security' ) : __( 'This site left the Hub. Only basic details (address, versions) are still sent once a day.', 'keel-speed-security' ) ),
 		'hub_sent'         => array( 'ok', __( 'Report sent to the hub.', 'keel-speed-security' ) ),
 		'hub_send_failed'  => array( 'bad', '%m' ),
@@ -923,6 +944,8 @@ function keel_admin_section_status( $category, $section ) {
 			return array( 'info', sprintf( __( '%1$d redirects, %2$d missing pages', 'keel-speed-security' ), $redirects, $missing ) );
 		case 'tools/maintenance':
 			return keel_setting( 'maintenance_enabled' ) ? array( 'warn', __( 'ON: visitors see "back soon"', 'keel-speed-security' ) ) : array( 'off', $off );
+		case 'tools/badge':
+			return keel_setting( 'badge_on' ) ? array( 'ok', $on ) : array( 'info', $off );
 		case 'tools/comments':
 			return keel_setting( 'disable_comments' ) ? array( 'ok', __( 'Comments off', 'keel-speed-security' ) ) : array( 'info', __( 'Comments on', 'keel-speed-security' ) );
 	}
@@ -1229,6 +1252,7 @@ function keel_admin_render() {
 				<?php if ( ! keel_network_mode() ) : ?>
 					<?php keel_simple_mode_switch( 'st-modeswitch--sidebar' ); ?>
 				<?php endif; ?>
+				<?php keel_render_support_nav(); ?>
 				<div class="st-hire">
 					<span class="st-hire__eyebrow"><?php echo wp_kses( keel_icon( 'rocket', 12 ), keel_allowed_html() ); ?><?php esc_html_e( 'From the team behind Keel', 'keel-speed-security' ); ?></span>
 					<b><?php esc_html_e( 'Keep WordPress. Lose the slow loading.', 'keel-speed-security' ); ?></b>
@@ -1259,6 +1283,9 @@ function keel_admin_render() {
 					keel_admin_render_category( $category, $group );
 				} else {
 					keel_admin_render_section( $category, $section, $group );
+				}
+				if ( 'overview' === $category && in_array( $section, array( '', 'dashboard' ), true ) ) {
+					keel_render_support( keel_admin_url( 'overview' ) );
 				}
 				if ( 'overview' === $category && in_array( $section, array( '', 'dashboard' ), true ) && function_exists( 'keel_render_promo' ) ) {
 					keel_render_stopped();
@@ -1680,6 +1707,136 @@ function keel_panel_blocked() {
 }
 
 /**
+ * Overview (both views): "Support Keel" with the badge checkboxes. Nothing is ticked by default.
+ *
+ * @param string $return Page to come back to.
+ */
+function keel_render_support( $return ) {
+	if ( keel_network_mode() || ! current_user_can( 'manage_options' ) ) {
+		return;
+	}
+	$place = keel_setting( 'badge_place' );
+	?>
+	<section class="st-support" id="keel-support" aria-labelledby="keel-support-title">
+		<div class="st-support__head">
+			<div>
+				<h2 id="keel-support-title"><?php esc_html_e( 'Support Keel', 'keel-speed-security' ); ?></h2>
+				<p><?php esc_html_e( 'Like Keel? Show a small badge on your site. It is your choice: Keel works the same without it.', 'keel-speed-security' ); ?></p>
+			</div>
+			<?php echo wp_kses( keel_badge_html(), keel_allowed_html() ); ?>
+		</div>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="keel_badge_save">
+			<input type="hidden" name="_st_return" value="<?php echo esc_attr( $return ); ?>">
+			<?php wp_nonce_field( 'keel_badge_save' ); ?>
+			<label class="st-support__check">
+				<input type="checkbox" name="badge_on" value="1" autocomplete="off" <?php checked( (bool) keel_setting( 'badge_on' ) ); ?>>
+				<span><strong><?php esc_html_e( 'Show the "Protected by Keel" badge on my site', 'keel-speed-security' ); ?></strong><?php esc_html_e( 'Visitors see it, and it links to keelwp.com.', 'keel-speed-security' ); ?></span>
+			</label>
+			<div class="st-support__more">
+				<label class="st-support__field">
+					<span><?php esc_html_e( 'Where', 'keel-speed-security' ); ?></span>
+					<select name="badge_place">
+						<?php foreach ( keel_settings_fields()['badge_place']['options'] as $value => $label ) : ?>
+							<option value="<?php echo esc_attr( $value ); ?>" <?php selected( $place, $value ); ?>><?php echo esc_html( $label ); ?></option>
+						<?php endforeach; ?>
+					</select>
+				</label>
+				<label class="st-support__check">
+					<input type="checkbox" name="badge_partner" value="1" autocomplete="off" <?php checked( (bool) keel_setting( 'badge_partner' ) ); ?>>
+					<span><strong><?php esc_html_e( 'Earn a commission with my badge', 'keel-speed-security' ); ?></strong><?php esc_html_e( 'When someone buys Keel Pro through it. The badge then says "Referral link".', 'keel-speed-security' ); ?>
+					<?php echo wp_kses( sprintf( /* translators: %s: link */ __( 'By ticking this you accept the <a href="%s" target="_blank" rel="noopener">partner program terms</a>.', 'keel-speed-security' ), 'https://keelwp.com/partners/#terms' ), array( 'a' => array( 'href' => true, 'target' => true, 'rel' => true ) ) ); ?></span>
+				</label>
+				<div class="st-support__code">
+					<?php keel_render_support_partner(); ?>
+				</div>
+			</div>
+			<button type="submit" class="st-btn st-btn--primary"><?php echo wp_kses( keel_icon( 'check-circle', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Save', 'keel-speed-security' ); ?></span></button>
+		</form>
+	</section>
+	<?php
+}
+
+/**
+ * Support Keel: connected, what to do next, or sign up and enter the code.
+ */
+function keel_render_support_partner() {
+	$code   = keel_badge_code();
+	$typed  = trim( (string) keel_setting( 'badge_code' ) );
+	$manual = true;
+	$signup = 'https://keelwp.com/account/?view=register&goal=partner';
+	if ( $code ) {
+		/* translators: %s: partner code */
+		keel_admin_notice( 'ok', sprintf( __( 'Connected. Your badge uses the partner code "%s".', 'keel-speed-security' ), $code ) );
+	} elseif ( '' !== $typed ) {
+		keel_admin_notice( 'warn', __( 'This does not look like a partner code or link. Copy it again from your account on keelwp.com.', 'keel-speed-security' ) );
+	}
+	if ( ! $manual ) {
+		return;
+	}
+	if ( ! $code ) :
+		?>
+		<ol class="st-support__steps">
+			<li><?php esc_html_e( 'Create a free account (or log in) and join the partner program.', 'keel-speed-security' ); ?></li>
+			<li><?php esc_html_e( 'Copy your partner code, come back here, paste it and press Save.', 'keel-speed-security' ); ?></li>
+		</ol>
+		<?php
+		keel_render_support_link( $signup, __( 'Create my account and get my code', 'keel-speed-security' ) );
+	endif;
+	?>
+	<label class="st-support__field">
+		<span><?php esc_html_e( 'Partner code or link', 'keel-speed-security' ); ?></span>
+		<input type="text" class="st-input" name="badge_code" value="<?php echo esc_attr( $typed ); ?>" autocomplete="off" spellcheck="false">
+	</label>
+	<?php
+}
+
+/**
+ * Button that opens keelwp.com in a new tab.
+ *
+ * @param string $url Address.
+ * @param string $label Text.
+ */
+function keel_render_support_link( $url, $label ) {
+	echo wp_kses( '<a class="st-btn" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . keel_icon( 'external', 15 ) . '<span>' . esc_html( $label ) . '</span></a>', keel_allowed_html() );
+}
+
+/**
+ * Small link to the "Support Keel" box, always in the same place.
+ *
+ * @param string $class Extra class.
+ */
+function keel_render_support_nav( $class = '' ) {
+	if ( keel_network_mode() ) {
+		return;
+	}
+	$on = (bool) keel_setting( 'badge_on' );
+	echo wp_kses(
+		'<a class="st-supportnav ' . esc_attr( $class ) . '" href="' . esc_url( keel_admin_url( 'overview' ) . '#keel-support' ) . '">' . keel_badge_mark( 26 )
+		. '<span><strong>' . esc_html__( 'Support Keel', 'keel-speed-security' ) . '</strong><small>' . ( $on ? esc_html__( 'Badge on. Thank you!', 'keel-speed-security' ) : esc_html__( 'Show a badge, earn with it', 'keel-speed-security' ) ) . '</small></span>'
+		. ( $on ? keel_icon( 'check-circle', 15 ) : keel_icon( 'chevron', 15 ) ) . '</a>',
+		keel_allowed_html()
+	);
+}
+
+/**
+ * Panel: Site tools > Keel badge.
+ */
+function keel_panel_badge() {
+	keel_admin_card_open( __( 'Preview', 'keel-speed-security' ), 'eye', __( 'With your saved settings.', 'keel-speed-security' ) );
+	echo wp_kses( '<div style="margin-bottom:14px;">' . keel_badge_html() . '</div>', keel_allowed_html() );
+	$code = keel_badge_code();
+	if ( $code ) {
+		/* translators: %s: partner code */
+		keel_admin_notice( 'ok', sprintf( __( 'Connected. Your badge uses the partner code "%s".', 'keel-speed-security' ), $code ) );
+	} elseif ( keel_setting( 'badge_on' ) && keel_setting( 'badge_partner' ) ) {
+		keel_admin_notice( 'warn', __( 'No partner account is connected yet, so the badge has no partner code. "Support Keel" on the Overview shows the next step.', 'keel-speed-security' ) );
+	}
+	echo '<p style="margin:14px 0 0;"><a class="st-link" href="' . esc_url( keel_admin_url( 'overview' ) . '#keel-support' ) . '">' . esc_html__( 'Open Support Keel', 'keel-speed-security' ) . ' &rarr;</a> &nbsp; <a class="st-link" href="https://keelwp.com/partners/" target="_blank" rel="noopener">' . esc_html__( 'Partner program: rate, terms and sign-up', 'keel-speed-security' ) . ' &rarr;</a></p>';
+	keel_admin_card_close();
+}
+
+/**
  * Status of the shared ban list (hub) and the .htaccess block.
  */
 function keel_firewall_admin_sharing() {
@@ -1699,9 +1856,9 @@ function keel_firewall_admin_sharing() {
 		echo wp_kses( '<li>' . keel_admin_pill( 'bad', __( 'Hub', 'keel-speed-security' ) ) . ' ' . esc_html( $hub['error'] ) . '</li>', keel_allowed_html() );
 	} elseif ( $hub['last'] ) {
 		/* translators: 1: time ago, 2: added, 3: lifted */
-		echo wp_kses( '<li>' . keel_admin_pill( 'ok', __( 'Hub', 'keel-speed-security' ) ) . ' ' . esc_html( sprintf( __( 'Last synced %1$s ago: %2$d bans from other sites added, %3$d lifted. Checked every hour.', 'keel-speed-security' ), human_time_diff( (int) $hub['last'] ), (int) $hub['added'], (int) $hub['removed'] ) ) . '</li>', keel_allowed_html() );
+		echo wp_kses( '<li>' . keel_admin_pill( 'ok', __( 'Hub', 'keel-speed-security' ) ) . ' ' . esc_html( sprintf( __( 'Last synced %1$s ago: %2$d bans from other sites added, %3$d lifted. Checked every 15 minutes.', 'keel-speed-security' ), human_time_diff( (int) $hub['last'] ), (int) $hub['added'], (int) $hub['removed'] ) ) . '</li>', keel_allowed_html() );
 	} else {
-		echo wp_kses( '<li>' . keel_admin_pill( 'info', __( 'Hub', 'keel-speed-security' ) ) . ' ' . esc_html__( 'Not synced yet; it runs within the hour, or press Sync now.', 'keel-speed-security' ) . '</li>', keel_allowed_html() );
+		echo wp_kses( '<li>' . keel_admin_pill( 'info', __( 'Hub', 'keel-speed-security' ) ) . ' ' . esc_html__( 'Not synced yet; it runs within 15 minutes, or press Sync now.', 'keel-speed-security' ) . '</li>', keel_allowed_html() );
 	}
 
 

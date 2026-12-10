@@ -29,7 +29,7 @@ function keel_warn( $title, $text, $urgent = false, $type = '' ) {
 	}
 	$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 	if ( $urgent || ! keel_setting( 'warnings_daily' ) ) {
-		return wp_mail( $to, '[' . $site . '] ' . $title, $text );
+		return keel_mail( $to, '[' . $site . '] ' . $title, $text, array( 'tone' => $urgent ? 'bad' : 'warn' ) );
 	}
 
 	$items = keel_digest_get();
@@ -63,7 +63,7 @@ function keel_notify_user( $user, $title, $text ) {
 	if ( $to && strtolower( $to[0] ) === strtolower( $user->user_email ) ) {
 		return keel_warn( $title, $text );
 	}
-	return wp_mail( $user->user_email, '[' . wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . '] ' . $title, $text );
+	return keel_mail( $user->user_email, '[' . wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ) . '] ' . $title, $text, array( 'look' => 'user' ) );
 }
 
 /**
@@ -209,7 +209,7 @@ function keel_digest_send() {
 			}
 			$lines[] = '* ' . $head . "\n\n" . implode( "\n\n", $item['texts'] );
 		}
-		$sent = wp_mail(
+		$sent = keel_mail(
 			$to,
 			/* translators: 1: site, 2: number of warnings */
 			$total ? sprintf( _n( '[%1$s] Daily email: %2$d message', '[%1$s] Daily email: %2$d messages', $total, 'keel-speed-security' ), implode( ', ', array_slice( $sites, 0, 3 ) ), $total ) : sprintf( /* translators: %s: site */ __( '[%s] Weekly security summary', 'keel-speed-security' ), implode( ', ', array_slice( $sites, 0, 3 ) ) ),

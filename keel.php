@@ -3,7 +3,7 @@
  * Plugin Name:       Keel Speed & Security
  * Plugin URI:        https://keelwp.com/download/
  * Description:       Speed, caching, SEO, security, firewall, monitoring, backups and everyday site tools in one place, with a visual settings page where every option is explained. Made by WP to Headless.
- * Version:           1.2.7
+ * Version:           1.2.10
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Author:            WpToHeadless
@@ -50,7 +50,7 @@ if ( defined( 'KEEL_FILE' ) || function_exists( 'mp_setting' ) ) {
 }
 unset( $keel_active );
 
-define( 'KEEL_VERSION', '1.2.7' );
+define( 'KEEL_VERSION', '1.2.10' );
 define( 'KEEL_EDITION', $keel_edition );
 define( 'KEEL_EDITION_RANK', $keel_rank );
 define( 'KEEL_FILE', __FILE__ );
@@ -74,6 +74,7 @@ define( 'KEEL_AUTHOR', 'WP to Headless' );
 define( 'KEEL_AUTHOR_URL', 'https://www.wptoheadless.com/' );
 define( 'KEEL_CONTACT_EMAIL', 'contact@wptoheadless.com' );
 define( 'KEEL_MEETING_URL', 'https://app.eu.cal.com/wptoheadless/30min' );
+define( 'KEEL_BOOK_URL', 'https://wptoheadless.com/#book' );
 
 if ( ! defined( 'KEEL_HUB_URL' ) ) {
 	define( 'KEEL_HUB_URL', 'https://keelwp.com/wp-json/mp-hub/v1/report' );
@@ -88,6 +89,7 @@ $keel_modules = array(
 	'settings', // Settings structure + keel_setting().
 	'network', // Multisite: network-wide settings.
 	'db', // Log, bans and 404 tables; log API; privacy retention.
+	'mail', // Design of Keel's own emails.
 	'cleanup', // Head cleanup, block CSS, emojis, admin bar, classic editor, admin menus.
 	'lazy-load', // Lazy loading for every image and iframe.
 	'page-cache', // Page cache + clear-all caches.
@@ -116,6 +118,7 @@ $keel_modules = array(
 	'smtp', // SMTP, sender address, email log.
 	'duplicate', // Duplicate pages and posts.
 	'redirects', // Redirects + "page not found" log.
+	'badge', // Optional "Protected by Keel" badge.
 	'maintenance', // Maintenance mode.
 	'comments', // Turn comments off completely.
 	'seo', // <title>, description, canonical, robots, Open Graph, schema, audit.
@@ -225,8 +228,14 @@ add_filter(
 	'plugin_row_meta',
 	function ( $links, $file ) {
 		if ( plugin_basename( KEEL_FILE ) === $file ) {
-			$links[] = '<a href="' . esc_url( KEEL_MEETING_URL ) . '" target="_blank" rel="noopener">' . esc_html__( 'Book a call', 'keel-speed-security' ) . '</a>';
-			$links[] = '<a href="' . esc_url( 'mailto:' . KEEL_CONTACT_EMAIL ) . '">' . esc_html__( 'Support', 'keel-speed-security' ) . '</a>';
+			$rows = array(
+				array( 'https://keelwp.com/docs/', 'book', __( 'Docs', 'keel-speed-security' ) ),
+				array( 'https://keelwp.com/contact/', 'sos', __( 'Support', 'keel-speed-security' ) ),
+				array( KEEL_BOOK_URL, 'calendar-alt', __( 'Book a call', 'keel-speed-security' ) ),
+			);
+			foreach ( $rows as $row ) {
+				$links[] = '<a href="' . esc_url( $row[0] ) . '" target="_blank" rel="noopener"><span class="dashicons dashicons-' . esc_attr( $row[1] ) . '" aria-hidden="true" style="width:16px;height:16px;margin-right:3px;font-size:16px;line-height:1;vertical-align:text-bottom;"></span>' . esc_html( $row[2] ) . '</a>';
+			}
 		}
 		return $links;
 	},

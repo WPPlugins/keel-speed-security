@@ -9,7 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const KEEL_DB_VERSION     = '4';
+const KEEL_DB_VERSION     = '5';
 const KEEL_PRIVACY_CRON   = 'keel_privacy_cleanup';
 
 /**
@@ -95,6 +95,9 @@ function keel_db_install() {
   PRIMARY KEY  (log_id)
 ) $charset;"
 	);
+
+	// Versions before 1.2.8 also saved why and on which site a shared address was banned.
+	$wpdb->query( $wpdb->prepare( "UPDATE %i SET detail = NULL WHERE reason = 'shared'", keel_table( 'bans' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
 	update_option( 'keel_db_version', KEEL_DB_VERSION, true );
 }

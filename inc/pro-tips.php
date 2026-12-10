@@ -152,7 +152,7 @@ add_filter(
 	'plugin_action_links_' . plugin_basename( KEEL_FILE ),
 	function ( $links ) {
 		if ( 'free' === keel_edition() ) {
-			$links[] = '<a href="' . esc_url( keel_upgrade_url( 'plugins-screen' ) ) . '" target="_blank" rel="noopener">' . esc_html__( 'Keel Pro', 'keel-speed-security' ) . '</a>';
+			$links[] = '<a href="' . esc_url( keel_upgrade_url( 'plugins-screen' ) ) . '" target="_blank" rel="noopener" style="color:#b83a00;font-weight:600;">' . esc_html__( 'Get Keel Pro', 'keel-speed-security' ) . '</a>';
 		}
 		return $links;
 	},

@@ -185,6 +185,9 @@ function keel_tour_steps() {
 			'sections' => array(),
 		);
 		foreach ( $schema[ $category ]['sections'] as $section => $data ) {
+			if ( 'tools/badge' === $category . '/' . $section ) {
+				continue; // Only its own checkbox switches it on.
+			}
 			$extra = $area['sections'][ $section ] ?? array( 'level' => 'optional', 'rec' => 'all', 'on' => array(), 'why' => '' );
 			$step['sections'][ $section ] = $extra + array(
 				'title' => $data['title'],
@@ -263,7 +266,11 @@ add_action(
 		keel_settings_apply( $values );
 
 		// 2.
-		keel_set_disabled_sections( array_diff( keel_switchable_sections(), $chosen ) );
+		$off = array_diff( keel_switchable_sections(), $chosen, array( 'tools/badge' ) );
+		if ( keel_section_disabled( 'tools', 'badge' ) ) {
+			$off[] = 'tools/badge'; // Not in the tour: stays as it was.
+		}
+		keel_set_disabled_sections( $off );
 
 		// The chosen view: for this user, and the default for the site's other administrators.
 		update_user_meta( get_current_user_id(), '_keel_ui_mode', $view );

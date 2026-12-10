@@ -99,7 +99,7 @@ function keel_2fa_send_email( $user, $code ) {
 		keel_client_ip()
 	);
 
-	return wp_mail( $user->user_email, $subject, $message );
+	return keel_mail( $user->user_email, $subject, $message, array( 'look' => 'user' ) );
 }
 
 // Pending login state (transient keyed by a random token).

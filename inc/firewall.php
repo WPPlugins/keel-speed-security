@@ -423,7 +423,7 @@ function keel_firewall_reason_label( $reason ) {
 		'login'        => __( 'Wrong passwords', 'keel-speed-security' ),
 		'username'     => __( 'Fake username', 'keel-speed-security' ),
 		'probe'        => __( 'File probing', 'keel-speed-security' ),
-		'shared'       => __( 'Banned on another of your sites', 'keel-speed-security' ),
+		'shared'       => __( 'Shared ban', 'keel-speed-security' ),
 		'spam'         => __( 'Form spam', 'keel-speed-security' ),
 		'flood'        => __( 'Too many requests', 'keel-speed-security' ),
 		'hidden_login' => __( 'Used the hidden login page', 'keel-speed-security' ),
@@ -620,6 +620,9 @@ function keel_firewall_gate() {
 	}
 
 	$ban = keel_firewall_ban_for( $ip );
+	if ( $ban && 'shared' === $ban['reason'] ) {
+		keel_hub_bans_refresh();
+	}
 
 	nocache_headers();
 	status_header( 403 );
@@ -1141,8 +1144,6 @@ function keel_hub_bans_sync() {
 		if ( $row && (int) $row->permanent && (int) $row->until > $now ) {
 			continue; // Already banned here.
 		}
-		/* translators: 1: site, 2: reason and details */
-		$detail = sprintf( __( 'Banned on %1$s: %2$s', 'keel-speed-security' ), sanitize_text_field( (string) ( $ban['domain'] ?? '' ) ), sanitize_text_field( trim( ( $ban['label'] ?? '' ) . ' ' . ( $ban['detail'] ?? '' ) ) ) );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		$wpdb->replace(
 			$table,
@@ -1154,7 +1155,7 @@ function keel_hub_bans_sync() {
 				'created'   => $now,
 				'permanent' => 1,
 				'strikes'   => $row ? $row->strikes : null,
-				'detail'    => substr( $detail, 0, 2000 ),
+				'detail'    => null, // Never why or where: other sites' details stay in the hub.
 				'reset_at'  => $row ? (int) $row->reset_at : 0,
 			),
 			array( '%s', '%d', '%s', '%d', '%d', '%d', '%s', '%s', '%d' )
@@ -1190,15 +1191,41 @@ function keel_hub_bans_sync() {
 }
 add_action( KEEL_HUB_BANS_CRON, 'keel_hub_bans_sync' );
 
+/**
+ * Someone is refused because of a shared ban: check soon if the hub lifted it (at most every
+ * 5 minutes). WP-Cron does not start on refused requests, so a quiet site would never hear about it.
+ */
+function keel_hub_bans_refresh() {
+	if ( ! keel_setting( 'hub_share_bans' ) || get_transient( 'keel_hub_bans_checked' ) ) {
+		return;
+	}
+	set_transient( 'keel_hub_bans_checked', 1, 5 * MINUTE_IN_SECONDS );
+	wp_schedule_single_event( time(), KEEL_HUB_BANS_CRON );
+	if ( ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) && ! ( defined( 'ALTERNATE_WP_CRON' ) && ALTERNATE_WP_CRON ) ) {
+		spawn_cron();
+	}
+}
+
+add_filter(
+	'cron_schedules',
+	function ( $schedules ) {
+		$schedules['keel_quarter_hour'] = array( 'interval' => 15 * MINUTE_IN_SECONDS, 'display' => 'Every 15 minutes (Keel shared bans)' );
+		return $schedules;
+	}
+);
+
+// The hook is still called "_hourly": older versions ran it every hour.
 add_action(
 	'init',
 	function () {
-		$on   = keel_setting( 'hub_share_bans' );
-		$next = wp_next_scheduled( KEEL_HUB_BANS_CRON . '_hourly' );
-		if ( $on && ! $next ) {
-			wp_schedule_event( time() + 5 * MINUTE_IN_SECONDS, 'hourly', KEEL_HUB_BANS_CRON . '_hourly' );
-		} elseif ( ! $on && $next ) {
-			wp_clear_scheduled_hook( KEEL_HUB_BANS_CRON . '_hourly' );
+		$hook = KEEL_HUB_BANS_CRON . '_hourly';
+		$want = keel_setting( 'hub_share_bans' ) ? 'keel_quarter_hour' : false;
+		if ( wp_get_schedule( $hook ) === $want ) {
+			return;
+		}
+		wp_clear_scheduled_hook( $hook );
+		if ( $want ) {
+			wp_schedule_event( time() + 5 * MINUTE_IN_SECONDS, $want, $hook );
 		}
 	}
 );

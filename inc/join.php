@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 function keel_hub_reasons() {
 	return array(
-		array( 'shield', __( 'Attackers stopped before they arrive', 'keel-speed-security' ), __( 'An address banned for good on any site in the Hub is banned here too, within the hour. Every joined site makes all the others safer.', 'keel-speed-security' ) ),
+		array( 'shield', __( 'Attackers stopped before they arrive', 'keel-speed-security' ), __( 'An address banned for good on any site in the Hub is banned here too, within minutes. Sites only get the address, never why or where it was banned. Every joined site makes all the others safer.', 'keel-speed-security' ) ),
 		array( 'bell', __( 'Someone watching when you are not', 'keel-speed-security' ), __( 'Changed files, a new administrator account or an attack in progress raise an alert at the Hub within seconds, not when you next log in.', 'keel-speed-security' ) ),
 		array( 'alert', __( 'Early warning about risky plugins', 'keel-speed-security' ), __( 'Plugins and themes with known security problems are spotted across all sites, so you hear about them before they are used against you.', 'keel-speed-security' ) ),
 		array( 'refresh', __( 'Updates done for you', 'keel-speed-security' ), __( 'With remote updates allowed, plugins, themes and WordPress can be updated from the Hub, and you see whether it worked.', 'keel-speed-security' ) ),

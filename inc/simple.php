@@ -527,6 +527,7 @@ function keel_admin_render_simple() {
 				<strong>Keel</strong>
 				<small><?php echo esc_html( keel_simple_site_label() ); ?></small>
 			</div>
+			<?php keel_render_support_nav( 'st-supportnav--top' ); ?>
 			<?php keel_simple_mode_switch(); ?>
 		</header>
 
@@ -667,6 +668,8 @@ function keel_admin_render_simple() {
 				</article>
 			<?php endforeach; ?>
 		</div>
+
+		<?php keel_render_support( $return ); ?>
 
 		<section class="st-simple__actions">
 			<h2><?php esc_html_e( 'Logs & lists', 'keel-speed-security' ); ?></h2>
