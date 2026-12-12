@@ -9,7 +9,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-const KEEL_DB_VERSION     = '5';
+const KEEL_DB_VERSION     = '7';
 const KEEL_PRIVACY_CRON   = 'keel_privacy_cleanup';
 
 /**
@@ -79,6 +79,8 @@ function keel_db_install() {
   sources text NULL,
   last_url varchar(500) NOT NULL DEFAULT '',
   last_agent varchar(255) NOT NULL DEFAULT '',
+  first_seen bigint(20) unsigned NOT NULL DEFAULT 0,
+  agents text NULL,
   PRIMARY KEY  (path),
   KEY last_seen (last_seen)
 ) $charset;"
@@ -93,6 +95,27 @@ function keel_db_install() {
   is_html tinyint(1) NOT NULL DEFAULT 0,
   attachments text NULL,
   PRIMARY KEY  (log_id)
+) $charset;"
+	);
+
+	// Live traffic: one row per request while it is switched on.
+	dbDelta(
+		'CREATE TABLE ' . keel_table( 'traffic' ) . " (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  created bigint(20) unsigned NOT NULL,
+  ip varchar(45) NOT NULL DEFAULT '',
+  method varchar(8) NOT NULL DEFAULT '',
+  path varchar(500) NOT NULL DEFAULT '',
+  status smallint(5) unsigned NOT NULL DEFAULT 0,
+  kind varchar(12) NOT NULL DEFAULT '',
+  who varchar(80) NOT NULL DEFAULT '',
+  user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  reason varchar(120) NOT NULL DEFAULT '',
+  referer varchar(255) NOT NULL DEFAULT '',
+  agent varchar(255) NOT NULL DEFAULT '',
+  PRIMARY KEY  (id),
+  KEY created (created),
+  KEY ip (ip)
 ) $charset;"
 	);
 
@@ -522,6 +545,16 @@ function keel_admin_log_label( $channel, $type ) {
 	$labels = array(
 		'security' => array(
 			'login_ok'     => array( 'ok', __( 'Login', 'keel-speed-security' ) ),
+			'passkey_added'   => array( 'ok', __( 'Passkey added', 'keel-speed-security' ) ),
+			'passkey_removed' => array( 'warn', __( 'Passkey removed', 'keel-speed-security' ) ),
+			'signup_role'     => array( 'error', __( 'Role refused', 'keel-speed-security' ) ),
+			'unlock_sent'     => array( 'info', __( 'Unlock link sent', 'keel-speed-security' ) ),
+			'unlocked'        => array( 'ok', __( 'Unblocked by link', 'keel-speed-security' ) ),
+			'block_report'    => array( 'info', __( 'Block reported', 'keel-speed-security' ) ),
+			'waf_learn'       => array( 'info', __( 'Pattern learned', 'keel-speed-security' ) ),
+			'upload_refused'  => array( 'error', __( 'Upload refused', 'keel-speed-security' ) ),
+			'fake_crawler'    => array( 'error', __( 'Fake crawler', 'keel-speed-security' ) ),
+			'surge'           => array( 'error', __( 'Attack surge', 'keel-speed-security' ) ),
 			'login_failed' => array( 'warn', __( 'Failed login', 'keel-speed-security' ) ),
 			'login_hidden' => array( 'warn', __( 'Hidden login', 'keel-speed-security' ) ),
 			'lockout'      => array( 'error', __( 'Blocked', 'keel-speed-security' ) ),

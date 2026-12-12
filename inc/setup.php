@@ -20,6 +20,7 @@ function keel_presets() {
 		'lazy_iframes'          => 1,
 		'preload_hero'          => 1,
 		'webp_on_upload'        => 1,
+		'compress_on_upload'    => 1,
 		'max_image_size'        => 2560,
 		'strip_metadata'        => 1,
 		'seo_enabled'           => 1,
@@ -122,7 +123,7 @@ function keel_presets() {
 			'icon'        => 'plug',
 			'description' => __( 'For a separate front end (Next.js, Nuxt, Astro): headless mode, cached REST API answers, SEO data in the API, and no front-end optimisations.', 'keel-speed-security' ),
 			'settings'    => array_merge(
-				array_intersect_key( $recommended, array_flip( array( 'webp_on_upload', 'max_image_size', 'strip_metadata', 'seo_enabled', 'sitemap_enabled', 'generic_login_errors', 'password_block_pwned', 'alert_new_admin', 'honeypot_enabled', 'limit_login_enabled', 'ban_usernames_enabled', 'disable_xmlrpc', 'disable_file_edit', 'hide_wp_version', 'integrity_enabled', 'updates_check_enabled', 'activity_enabled', 'report_enabled', 'auto_redirects' ) ) ),
+				array_intersect_key( $recommended, array_flip( array( 'webp_on_upload', 'compress_on_upload', 'max_image_size', 'strip_metadata', 'seo_enabled', 'sitemap_enabled', 'generic_login_errors', 'password_block_pwned', 'alert_new_admin', 'honeypot_enabled', 'limit_login_enabled', 'ban_usernames_enabled', 'disable_xmlrpc', 'disable_file_edit', 'hide_wp_version', 'integrity_enabled', 'updates_check_enabled', 'activity_enabled', 'report_enabled', 'auto_redirects' ) ) ),
 				array(
 					'headless_mode'      => 1,
 					'rest_cache_enabled' => 1,

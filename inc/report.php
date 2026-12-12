@@ -1,6 +1,6 @@
 <?php
 /**
- * Weekly security email.
+ * Weekly or monthly security email.
  *
  * @package Keel
  */
@@ -108,8 +108,12 @@ function keel_report_body() {
 		}
 	}
 
+	if ( keel_setting( 'report_top' ) && function_exists( 'keel_report_top_lines' ) ) {
+		$lines = array_merge( $lines, keel_report_top_lines( (int) $since ) );
+	}
+
 	$lines[] = '';
-	$lines[] = sprintf( /* translators: %s: value */ __( 'Activity in wp-admin this week: %d event(s).', 'keel-speed-security' ), keel_log_count( 'activity', '', $since ) );
+	$lines[] = sprintf( /* translators: %s: value */ __( 'Activity in wp-admin since then: %d event(s).', 'keel-speed-security' ), keel_log_count( 'activity', '', $since ) );
 	$lines[] = '';
 	$lines[] = sprintf( /* translators: %s: value */ __( 'Full details: %s', 'keel-speed-security' ), admin_url( 'admin.php?page=' . KEEL_ADMIN_SLUG ) );
 	if ( 'free' === keel_edition() ) {
@@ -132,8 +136,7 @@ function keel_report_send( $reset = true ) {
 	$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 	$sent = keel_mail(
 		keel_report_recipients(),
-		/* translators: %s: site name */
-		sprintf( __( '[%s] Weekly security summary', 'keel-speed-security' ), $site ),
+		'[' . $site . '] ' . keel_report_title(),
 		keel_report_body()
 	);
 
@@ -144,14 +147,27 @@ function keel_report_send( $reset = true ) {
 	return $sent;
 }
 
+/**
+ * Title of the summary email.
+ *
+ * @return string
+ */
+function keel_report_title() {
+	return 'monthly' === keel_setting( 'report_every' ) ? __( 'Monthly security summary', 'keel-speed-security' ) : __( 'Weekly security summary', 'keel-speed-security' );
+}
+
 add_action(
 	KEEL_REPORT_CRON,
 	function () {
+		// Monthly: only the first Monday of the month.
+		if ( 'monthly' === keel_setting( 'report_every' ) && (int) wp_date( 'j' ) > 7 ) {
+			return;
+		}
 		if ( ! keel_setting( 'warnings_daily' ) || keel_report_recipients() !== keel_admin_emails() ) {
 			keel_report_send();
 			return;
 		}
-		if ( keel_warn( __( 'Weekly security summary', 'keel-speed-security' ), keel_report_body(), false, 'weekly_report' ) ) {
+		if ( keel_warn( keel_report_title(), keel_report_body(), false, 'weekly_report' ) ) {
 			update_option( KEEL_REPORT_COUNTERS, array( '_since' => time() ), false );
 		}
 	}

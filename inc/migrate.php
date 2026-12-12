@@ -167,6 +167,11 @@ function keel_migrate_names() {
 		'keel_widget_speed', 'keel_widget_system', 'keel_widget_updates', 'keel_widget_week',
 		'keel_wizard', 'keel_wizard_done', 'keel_wpscan_cache', 'keel_wpscan_check', 'keel_wpscan_error',
 		'keel_wpscan_now', 'keel_wpscan_run',
+		'keel_passkeys', 'keel_passkey_handle', 'keel_strong_login_since', 'keel_strong_login_reminded',
+		'keel_waf_learned', 'keel_waf_allowed', 'keel_waf_learning_start', 'keel_proxy_ranges',
+		'keel_htaccess_selftest', 'keel_surge_refused', 'keel_surge_sent', 'keel_alert_sent',
+		'keel_alert_limit_note', 'keel_muted_alerts', 'keel_scan_extra', 'keel_quick_scan',
+		'keel_woo_endpoint_flushed', 'keel_news_feed', 'keel_own_addresses',
 		),
 		array(
 		'_keel_seo_', 'keel_2fa_', 'keel_2fa_app_', 'keel_2fa_codes_', 'keel_backup_download_',
@@ -174,7 +179,8 @@ function keel_migrate_names() {
 		'keel_font_', 'keel_force_password_', 'keel_fp_dup_', 'keel_gate_', 'keel_license_',
 		'keel_host_admin_', 'keel_lock_mail_', 'keel_magic_ip_', 'keel_magic_user_', 'keel_mx_', 'keel_remote_n_',
 		'keel_rl_', 'keel_sm_', 'keel_ul_edit_', 'keel_ul_menu_', 'keel_vimeo_', 'keel_vuln_',
-		'keel_webp_single_',
+		'keel_webp_single_', 'keel_pk_new_', 'keel_pk_login_', 'keel_unlock_', 'keel_bf_', 'keel_rdns_',
+		'keel_rdap_', 'keel_wporg_',
 		),
 	);
 }

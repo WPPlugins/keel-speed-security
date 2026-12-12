@@ -4,7 +4,7 @@ Tags: security, cache, performance, seo, firewall
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.10
+Stable tag: 1.2.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -68,6 +68,11 @@ Keel works on your own server. It contacts the services below only for the featu
 * **WPVulnerability** (https://www.wpvulnerability.net/), a free database of known WordPress vulnerabilities. Used by the Threat scan (Monitoring › Threat scan). It is off by default. When you switch on "Scan automatically", or press "Scan now", Keel sends the slugs and version numbers of WordPress, your plugins and your theme (one request each) and receives the known vulnerabilities for them. With "Scan automatically" on this happens every 6 hours. No personal data and no site address are sent. [Privacy](https://www.wpvulnerability.com/privacy/) · [Terms (data license)](https://www.wpvulnerability.com/license/)
 * **Google Safe Browsing** (https://safebrowsing.googleapis.com/), Google's list of unsafe sites. Only when the threat scan runs and you have added your own Safe Browsing API key: Keel sends your site's address to check that Google does not list it as unsafe. [Terms](https://developers.google.com/safe-browsing/terms) · [Privacy](https://policies.google.com/privacy)
 * **WordPress.org** (https://wordpress.org/). Used by the Malware scan, only when you start a scan. Keel downloads the official checksums of your WordPress version and of your WordPress.org plugins (api.wordpress.org, downloads.wordpress.org) to tell untouched files from changed ones. When you press "What changed" on a finding, it downloads the official copy of that one file (core.svn.wordpress.org or plugins.svn.wordpress.org). Only the WordPress version, the plugin slugs and versions and the file path are sent. [Privacy](https://wordpress.org/about/privacy/)
+* **WordPress.org plugin directory** (https://api.wordpress.org/). Only when the Threat scan runs with "Flag plugins that are closed or no longer looked after" on: Keel asks for each plugin slug whether it is closed and when it was last updated (cached a day). Only plugin slugs are sent. [Privacy](https://wordpress.org/about/privacy/)
+* **Spam blocklists** (Spamhaus, SpamCop, Barracuda, SURBL, URIBL). Only when the Threat scan runs with "Check whether the site is on spam blocklists" on: Keel asks by DNS whether your domain and server address are listed. Only the domain and the server address are sent, through your server's DNS. [Spamhaus terms](https://www.spamhaus.org/organization/dnsblusage/) · [SURBL](https://www.surbl.org/usage-policy) · [URIBL](https://uribl.com/about.shtml)
+* **RDAP (rdap.org)** (https://rdap.org/), the public registry of who owns an IP address. Only when you press "who?" in Firewall › Live traffic: the address you look up is sent; the answer is cached a week. [About](https://about.rdap.org/)
+* **CDN address lists** (Amazon CloudFront: ip-ranges.amazonaws.com, QUIC.cloud: quic.cloud, Fastly: api.fastly.com). Only when you choose that service in Firewall › Visitor IP: Keel downloads its public list of server addresses once a week, so it only trusts visitor addresses forwarded by that service. Nothing about your site is sent. [AWS privacy](https://aws.amazon.com/privacy/) · [QUIC.cloud privacy](https://quic.cloud/privacy-policy/) · [Fastly privacy](https://www.fastly.com/privacy)
+* **Keel blog feed** (https://keelwp.com/feed/). Only when you switch on "Security news on the dashboard" (Site tools › Diagnostics, off by default): Keel downloads the feed twice a day to show the latest article titles. Nothing about your site is sent. [Privacy](https://keelwp.com/privacy/)
 * **Have I Been Pwned – Pwned Passwords** (https://haveibeenpwned.com/Passwords). Only when you switch on "Refuse passwords that have leaked online" (off by default). When someone sets a new password, Keel sends the first 5 characters of its SHA-1 hash (never the password) to api.pwnedpasswords.com and compares the answer on your server (k-anonymity). [Terms](https://haveibeenpwned.com/TermsOfUse) · [Privacy](https://haveibeenpwned.com/Privacy)
 * **Cal.com** (https://cal.com/), booking calendar of the Keel team. Only when you click "Book a call" (Keel sidebar, help box): the calendar of app.eu.cal.com opens in a popup and Cal.com receives what any visitor's browser sends (IP address, browser) plus what you type into the booking form. Nothing is loaded before you click. [Terms](https://cal.com/terms) · [Privacy](https://cal.com/privacy)
 * **Keel hub (keelwp.com, or your agency's own hub)**. Only if you choose to join a hub (welcome tour, Overview or Setup › Hub connection); off by default, and until you join nothing is sent. Once joined, Keel sends a daily report (site address and name, WordPress, PHP, theme and plugin versions, Keel settings, security checks, security and activity log events, malware scan results with the lines of code that were flagged, administrator accounts and the site owner's email) and instant alerts, so you can see your sites in one place and share bans between them. The addresses banned on one site, with the reason, go to the hub; the other sites get only the addresses, never the reason or the site. The hub only receives data: it cannot change anything on your site. Page and database content is never sent, flagged lines of configuration files are left out, and values that look like passwords, keys or email addresses are masked in the other flagged lines. The report also has a fingerprint (SHA-256) of the address that gets this site's warnings. If the hub sends its own alerts to that same address, Keel sends it the messages of the daily email (warnings with their details, such as PHP error messages, and the weekly summary), and the hub emails them together with those of your other sites. While joined (to either hub), Keel also downloads from keelwp.com a list of file fingerprints the Keel team confirmed as false alarms, so the malware scan stops reporting them; when you press "Ignore (it is fine)" on a finding, its flagged lines are sent so the Keel team can review it. Leaving the hub stops it, and `define( 'KEEL_HUB_OFF', true );` in wp-config.php switches every hub connection off. [Terms](https://keelwp.com/terms/) · [Privacy](https://keelwp.com/privacy/)
@@ -158,6 +163,19 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 6. SEO: titles, schema, breadcrumbs and AI crawler rules.
 
 == Changelog ==
+
+= 1.2.11 =
+* Passkeys: anyone can log in with a fingerprint, face or phone screen lock instead of a password. Add them in your profile, on the WooCommerce account page or with [keel_login_security]. You can require a passkey (or an authenticator app in Keel Pro) for chosen roles, with a few days to set it up.
+* New accounts can no longer give themselves the administrator or editor role, and the default role for new users stays safe. Optional alert for every new account.
+* Locked out? The "Access denied" page can email an administrator a 30-minute unlock link. Blocked visitors can tell you it was a mistake, and you can add your own message.
+* Live traffic (off by default): every visit as it happens, with tabs for people, search engines, bots, refused requests and 404s, grouping by address, and "who owns this address" with one-click blocking of the address or its network.
+* Firewall: learning mode for attack patterns, fake Google and Bing crawlers refused, form posts without a browser name and referrer refused, blocking by referrer or host name, an alert when attacks suddenly increase, and a test that checks your server really applies .htaccess rules.
+* Visitor IP: Amazon CloudFront, QUIC.cloud, Fastly and Sucuri, trusted only when the request comes from their servers.
+* Keel never bans the address of your own server or your Keel hub.
+* Threat scan: closed or abandoned plugins and spam blocklists. Uploads are checked as they arrive, and a daily quick check looks at recently changed files.
+* Alerts: a limit per hour, a "Stop emails like this one" link, and the summary weekly or monthly with top attackers, tried usernames and probed files.
+* New Site tools > Diagnostics: PHP limits, connection tests, late scheduled tasks, database tables, a support report and a test email.
+* Rebuilt "page not found" log with visitor types, first and last visit and where visitors came from.
 
 = 1.2.10 =
 * The pictures in Keel's emails now travel inside the email, so they also show in Yahoo Mail, Outlook and other apps that could not load them from your site.
@@ -251,6 +269,9 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 * First release on WordPress.org.
 
 == Upgrade Notice ==
+
+= 1.2.11 =
+Passkeys, live traffic, a firewall that learns, Diagnostics and many new checks. Keel no longer bans its own server.
 
 = 1.2.9 =
 Privacy for shared bans (from 1.2.8) and an easier "Support Keel" badge, still off by default.

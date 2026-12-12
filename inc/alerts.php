@@ -272,6 +272,58 @@ function keel_alert_new_admin( $user_id, $how ) {
 	keel_security_log( 'new_admin', $how, $user->user_login );
 }
 
+// Every new account (administrators have their own alert above).
+if ( keel_setting( 'alert_new_user' ) ) {
+	add_action(
+		'user_register',
+		function ( $user_id ) {
+			$user = get_userdata( $user_id );
+			if ( ! $user || ( keel_setting( 'alert_new_admin' ) && in_array( 'administrator', (array) $user->roles, true ) ) ) {
+				return;
+			}
+			$actor = wp_get_current_user();
+			// phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.NonceVerification.Missing
+			$page = isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '';
+			if ( $actor->exists() && (int) $actor->ID !== (int) $user_id ) {
+				/* translators: %s: username */
+				$how = sprintf( __( 'Added by %s', 'keel-speed-security' ), $actor->user_login );
+			} elseif ( defined( 'WP_CLI' ) && WP_CLI ) {
+				$how = __( 'Made with WP-CLI', 'keel-speed-security' );
+			} elseif ( wp_doing_cron() ) {
+				$how = __( 'Made by a scheduled task (for example after a payment)', 'keel-speed-security' );
+			} elseif ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+				$how = __( 'Made through the REST API (an app, a checkout or a script)', 'keel-speed-security' );
+			} elseif ( isset( $_SERVER['SCRIPT_NAME'] ) && false !== strpos( (string) $_SERVER['SCRIPT_NAME'], 'wp-login.php' ) ) {
+				$how = __( 'Signed up on the WordPress registration page', 'keel-speed-security' );
+			} else {
+				$how = __( 'Signed up on the site (a sign-up, account or checkout form)', 'keel-speed-security' );
+			}
+			// phpcs:enable
+			$roles = implode( ', ', array_map( 'translate_user_role', array_map( function ( $role ) { return wp_roles()->roles[ $role ]['name'] ?? $role; }, (array) $user->roles ) ) );
+			keel_warn(
+				/* translators: 1: username, 2: role */
+				sprintf( __( 'New account: %1$s (%2$s)', 'keel-speed-security' ), $user->user_login, $roles ? $roles : '-' ),
+				sprintf(
+					/* translators: 1: name, 2: username, 3: email, 4: role, 5: how, 6: page, 7: IP, 8: time, 9: users URL */
+					__( "A new user account was created.\n\nName: %1\$s\nUsername: %2\$s\nEmail: %3\$s\nRole: %4\$s\nHow: %5\$s\nFrom page: %6\$s\nIP address: %7\$s\nTime: %8\$s\n\nAll users:\n%9\$s", 'keel-speed-security' ),
+					$user->display_name,
+					$user->user_login,
+					$user->user_email,
+					$roles ? $roles : '-',
+					$how,
+					$page ? $page : '-',
+					keel_client_ip(),
+					wp_date( 'Y-m-d H:i T' ),
+					admin_url( 'users.php' )
+				),
+				false,
+				'new_user'
+			);
+		},
+		30
+	);
+}
+
 if ( keel_setting( 'alert_new_admin' ) ) {
 	add_action(
 		'user_register',

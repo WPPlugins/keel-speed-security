@@ -220,7 +220,9 @@ function keel_admin_guard( $action ) {
  * @return array
  */
 function keel_admin_tools() {
-	return array(
+	return apply_filters(
+		'keel_admin_tools',
+		array(
 		'keel_clear_log'          => array( 'monitoring', 'security_log', function ( $post ) {
 			keel_log_clear( 'security' );
 			return 'log';
@@ -525,6 +527,7 @@ function keel_admin_tools() {
 			}
 			return array( 'network_reports', array( 'n' => $n ) );
 		} ),
+		)
 	);
 }
 
@@ -562,7 +565,9 @@ unset( $keel_action );
  * @return array
  */
 function keel_admin_notices() {
-	return array(
+	return apply_filters(
+		'keel_admin_notices',
+		array(
 		'simple_on'        => array( 'ok', __( '%m is on. It sets itself up automatically.', 'keel-speed-security' ) ),
 		'simple_saved'     => array( 'ok', __( '%m: settings saved.', 'keel-speed-security' ) ),
 		'scan_done'        => array( 'ok', __( 'Scan finished.', 'keel-speed-security' ) ),
@@ -655,6 +660,9 @@ function keel_admin_notices() {
 		'redirect_deleted'     => array( 'ok', __( 'Redirect deleted.', 'keel-speed-security' ) ),
 		'redirect_error'       => array( 'bad', '%m' ),
 		'404_cleared'          => array( 'ok', __( '"Page not found" log cleared.', 'keel-speed-security' ) ),
+		'404_deleted'          => array( 'ok', __( 'Address removed from the "Page not found" log.', 'keel-speed-security' ) ),
+		'schema_saved'         => array( 'ok', __( 'Schema settings saved.', 'keel-speed-security' ) ),
+		'schema_json_bad'      => array( 'warn', __( 'Saved, but the extra JSON-LD is not valid, so it is not printed. See below.', 'keel-speed-security' ) ),
 		/* translators: %s: number */
 		'preset_applied'       => array( 'ok', __( 'Preset applied: %s settings changed.', 'keel-speed-security' ) ),
 		'wizard_done'          => array( 'ok', __( 'Setup complete. The site is configured; everything can still be changed in each section.', 'keel-speed-security' ) ),
@@ -666,6 +674,7 @@ function keel_admin_notices() {
 		'indexnow_sent'        => array( 'ok', __( '%s addresses sent to IndexNow.', 'keel-speed-security' ) ),
 		'indexnow_failed'      => array( 'bad', __( 'IndexNow did not accept the submission. Check that the key file opens, then try again.', 'keel-speed-security' ) ),
 		'import_error'         => array( 'bad', __( 'That file could not be imported. Use a .json file exported by Keel (max 1 MB).', 'keel-speed-security' ) ),
+		)
 	);
 }
 
@@ -1453,6 +1462,12 @@ function keel_admin_render_section( $category, $section, $group ) {
 	if ( ! empty( $data['panel'] ) && function_exists( $data['panel'] ) ) {
 		echo '<div class="st-panel">';
 		call_user_func( $data['panel'] );
+		echo '</div>';
+	}
+
+	if ( has_action( 'keel_panel_extra_' . $category . '_' . $section ) ) {
+		echo '<div class="st-panel">';
+		do_action( 'keel_panel_extra_' . $category . '_' . $section );
 		echo '</div>';
 	}
 
@@ -2808,35 +2823,101 @@ function keel_panel_redirects() {
 	}
 
 	global $wpdb;
-	$missing = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i ORDER BY hits DESC, last_seen DESC LIMIT 100', keel_table( '404' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-	$total   = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i', keel_table( '404' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$all   = (array) $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM %i ORDER BY hits DESC, last_seen DESC LIMIT 2000', keel_table( '404' ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	$total = count( $all );
+	$host  = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+
+	// Sort every address into the tabs it belongs to (one address can be in several).
+	$tabs = array(
+		'all'    => array( __( 'All', 'keel-speed-security' ), __( 'Every missing address, the most visited first.', 'keel-speed-security' ) ),
+		'own'    => array( __( 'Broken links on your site', 'keel-speed-security' ), __( 'Your own pages link to these addresses. Fix the link in that page, or add a redirect. These matter most.', 'keel-speed-security' ) ),
+		'people' => array( __( 'Visitors', 'keel-speed-security' ), __( 'Opened in a normal browser. Bots can pretend to be browsers too: a visit that "came from" a real page is almost always a person, a direct one often is not.', 'keel-speed-security' ) ),
+		'search' => array( __( 'Search engines', 'keel-speed-security' ), __( 'Google, Bing and others still know these addresses. If the page moved, add a redirect so the ranking moves with it; if it is gone for good, nothing to do: they stop asking after a while.', 'keel-speed-security' ) ),
+		'tools'  => array( __( 'Tests & previews', 'keel-speed-security' ), __( 'Speed tests, link previews in chat apps and monitors. Usually files they look for by habit (/llms.txt, /.well-known/...). Safe to ignore.', 'keel-speed-security' ) ),
+		'bots'   => array( __( 'Bots & scanners', 'keel-speed-security' ), __( 'Scripts, AI and SEO crawlers and scanners guessing addresses. Nothing to fix: guesses that look like attacks are blocked by the firewall and not listed here.', 'keel-speed-security' ) ),
+	);
+	$counts = array_fill_keys( array_keys( $tabs ), 0 );
+	$rows   = array();
+	foreach ( $all as $row ) {
+		$row->agents_list = keel_404_agents( $row );
+		$row->kinds       = array( 'all' => 1 );
+		foreach ( $row->agents_list as $agent ) {
+			$row->kinds[ (string) ( $agent[2] ?? 'people' ) ] = 1;
+		}
+		foreach ( array_keys( keel_404_sources( $row ) ) as $url ) {
+			if ( '' !== (string) $url && strtolower( (string) wp_parse_url( (string) $url, PHP_URL_HOST ) ) === $host ) {
+				$row->kinds['own'] = 1;
+			}
+		}
+		foreach ( array_keys( $row->kinds ) as $kind ) {
+			if ( isset( $counts[ $kind ] ) ) {
+				$counts[ $kind ]++;
+			}
+		}
+	}
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- view switch only.
+	$view = isset( $_GET['view'] ) ? sanitize_key( $_GET['view'] ) : 'all';
+	$view = isset( $tabs[ $view ] ) ? $view : 'all';
+	foreach ( $all as $row ) {
+		if ( isset( $row->kinds[ $view ] ) && count( $rows ) < 100 ) {
+			$rows[] = $row;
+		}
+	}
 
 	$actions = ''
 		. ( $total ? keel_admin_tool_button_html( 'keel_404_clear', __( 'Clear', 'keel-speed-security' ), 'small danger' ) : '' );
 	/* translators: %s: count */
-	keel_admin_card_open( __( 'Pages not found', 'keel-speed-security' ), 'search', sprintf( __( '%s missing addresses, the 100 most visited first. "Came from" lists every page that linked there, with its visits. Google and most big sites only send their home address (www.google.com/), never the search words, so that is all anyone can see for them.', 'keel-speed-security' ), number_format_i18n( $total ) ), $actions );
+	keel_admin_card_open( __( 'Pages not found', 'keel-speed-security' ), 'search', sprintf( __( '%s missing addresses. Open "Details" on a row to see who asked for it and from where.', 'keel-speed-security' ), number_format_i18n( $total ) ), $actions );
 
-	if ( ! $missing ) {
+	echo '<div class="st-filter st-404__tabs" id="st-404" role="tablist">';
+	foreach ( $tabs as $key => $tab ) {
+		if ( 'all' !== $key && ! $counts[ $key ] ) {
+			continue;
+		}
+		echo '<a role="tab" class="st-chip' . ( $key === $view ? ' is-active' : '' ) . '" aria-selected="' . ( $key === $view ? 'true' : 'false' ) . '" href="' . esc_url( keel_admin_url( 'tools', 'redirects', 'all' === $key ? array() : array( 'view' => $key ) ) . '#st-404' ) . '">' . esc_html( $tab[0] . ' ' . number_format_i18n( $counts[ $key ] ) ) . '</a>';
+	}
+	echo '</div>';
+	echo '<p class="st-muted st-404__about">' . esc_html( $tabs[ $view ][1] ) . '</p>';
+
+	if ( ! $rows ) {
 		echo wp_kses( '<p class="st-empty">' . keel_icon( 'check-circle', 18 ) . esc_html__( 'No missing pages logged.', 'keel-speed-security' ) . '</p>', keel_allowed_html() );
 	} else {
 		?>
 		<div class="st-table-wrap">
-			<table class="st-table">
-				<thead><tr><th><?php esc_html_e( 'Address', 'keel-speed-security' ); ?></th><th class="num"><?php esc_html_e( 'Visits', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Came from', 'keel-speed-security' ); ?></th><th></th></tr></thead>
+			<table class="st-table st-404">
+				<thead><tr><th><?php esc_html_e( 'Address', 'keel-speed-security' ); ?></th><th class="num"><?php esc_html_e( 'Visits', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Who', 'keel-speed-security' ); ?></th><th></th></tr></thead>
 				<tbody>
-					<?php foreach ( $missing as $row ) : ?>
+					<?php foreach ( $rows as $row ) : ?>
 						<tr>
-							<td>
-								<code><?php echo esc_html( $row->path ); ?></code><br><span class="st-muted"><?php echo esc_html( sprintf( /* translators: %s: time */ __( 'last %s ago', 'keel-speed-security' ), human_time_diff( (int) $row->last_seen ) ) ); ?></span>
-								<?php if ( ! empty( $row->last_url ) && wp_parse_url( $row->last_url, PHP_URL_QUERY ) ) : ?>
-									<br><span class="st-muted st-404__full"><?php echo esc_html( __( 'Full address:', 'keel-speed-security' ) . ' ' . $row->last_url ); ?></span>
-								<?php endif; ?>
-								<?php if ( ! empty( $row->last_agent ) ) : ?>
-									<br><span class="st-muted st-404__full"><?php echo esc_html( __( 'Last browser:', 'keel-speed-security' ) . ' ' . $row->last_agent ); ?></span>
-								<?php endif; ?>
+							<td class="st-404__path">
+								<code><?php echo esc_html( $row->path ); ?></code>
+								<br><span class="st-muted"><?php echo esc_html( sprintf( /* translators: %s: time */ __( 'last %s ago', 'keel-speed-security' ), human_time_diff( (int) $row->last_seen ) ) ); ?></span>
+								<details class="st-404__details">
+									<summary><?php esc_html_e( 'Details', 'keel-speed-security' ); ?></summary>
+									<dl>
+										<?php if ( ! empty( $row->first_seen ) ) : ?>
+											<dt><?php esc_html_e( 'First visit', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( wp_date( 'j M Y, H:i', (int) $row->first_seen ) ); ?></dd>
+										<?php endif; ?>
+										<dt><?php esc_html_e( 'Last visit', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( wp_date( 'j M Y, H:i', (int) $row->last_seen ) ); ?></dd>
+										<?php if ( ! empty( $row->last_url ) ) : ?>
+											<dt><?php esc_html_e( 'Full address asked for', 'keel-speed-security' ); ?></dt><dd class="st-404__full"><?php echo esc_html( $row->last_url ); ?></dd>
+										<?php endif; ?>
+										<dt><?php esc_html_e( 'Came from', 'keel-speed-security' ); ?></dt><dd><?php keel_404_sources_html( $row ); ?></dd>
+										<?php if ( ! empty( $row->last_agent ) ) : ?>
+											<dt><?php esc_html_e( 'Last browser string', 'keel-speed-security' ); ?></dt><dd class="st-404__full"><?php echo esc_html( $row->last_agent ); ?></dd>
+										<?php endif; ?>
+									</dl>
+								</details>
 							</td>
 							<td class="num"><?php echo esc_html( number_format_i18n( (int) $row->hits ) ); ?></td>
-							<td class="st-404__from"><?php keel_404_sources_html( $row ); ?></td>
+							<td class="st-404__who">
+								<?php foreach ( array_slice( $row->agents_list, 0, 4, true ) as $label => $agent ) : ?>
+									<div><span class="st-pill st-pill--<?php echo esc_attr( array( 'people' => 'ok', 'search' => 'info', 'tools' => 'off', 'bots' => 'warn' )[ $agent[2] ?? 'people' ] ?? 'off' ); ?>"><?php echo esc_html( array( 'people' => __( 'Visitor', 'keel-speed-security' ), 'search' => __( 'Search engine', 'keel-speed-security' ), 'tools' => __( 'Test', 'keel-speed-security' ), 'bots' => __( 'Bot', 'keel-speed-security' ) )[ $agent[2] ?? 'people' ] ?? '' ); ?></span> <?php echo esc_html( $label ); ?> <span class="st-muted">&times;<?php echo (int) $agent[0]; ?></span></div>
+								<?php endforeach; ?>
+								<?php if ( isset( $row->kinds['own'] ) ) : ?>
+									<div><span class="st-pill st-pill--bad"><?php esc_html_e( 'Broken link', 'keel-speed-security' ); ?></span> <?php esc_html_e( 'linked from your own site', 'keel-speed-security' ); ?></div>
+								<?php endif; ?>
+							</td>
 							<td class="num st-404__actions">
 								<?php $suggest = ''; ?>
 								<?php if ( $suggest ) : ?>
@@ -2850,6 +2931,7 @@ function keel_panel_redirects() {
 									</form>
 								<?php endif; ?>
 								<a class="st-btn st-btn--small" href="<?php echo esc_url( keel_admin_url( 'tools', 'redirects', array( 'from' => $row->path ) ) ); ?>"><?php echo esc_html( $suggest ? __( 'Other page...', 'keel-speed-security' ) : __( 'Redirect', 'keel-speed-security' ) ); ?></a>
+								<?php keel_admin_tool_button( 'keel_404_delete', __( 'Remove', 'keel-speed-security' ), 'small', '', array( 'path' => $row->path, 'view' => 'all' === $view ? '' : $view ) ); ?>
 							</td>
 						</tr>
 					<?php endforeach; ?>
@@ -2862,7 +2944,33 @@ function keel_panel_redirects() {
 }
 
 /**
- * "Came from" cell: every full address that linked to a missing page, with visits.
+ * Plain words for a "came from" address that is not a public web page.
+ *
+ * @param string $url Address.
+ * @return string Empty for normal pages.
+ */
+function keel_404_source_note( $url ) {
+	$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+	if ( '' === $host ) {
+		return '';
+	}
+	if ( 'localhost' === $host || false === strpos( $host, '.' ) ) {
+		return __( 'the name of a single computer, not a website: someone ran a tool (often a speed test) on their own PC', 'keel-speed-security' );
+	}
+	if ( filter_var( $host, FILTER_VALIDATE_IP ) && ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+		return __( 'a computer on a private network, not a website', 'keel-speed-security' );
+	}
+	if ( strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) === $host ) {
+		return __( 'one of your own pages: the broken link is there', 'keel-speed-security' );
+	}
+	if ( preg_match( '/(^|\.)(google|bing|duckduckgo|yahoo|yandex|baidu|ecosia)\./', $host ) ) {
+		return __( 'a search engine (they never send the search words)', 'keel-speed-security' );
+	}
+	return '';
+}
+
+/**
+ * "Came from" list: every full address that linked to a missing page, with visits.
  *
  * @param object $row 404 row.
  */
@@ -2872,27 +2980,22 @@ function keel_404_sources_html( $row ) {
 		echo '<span class="st-muted">-</span>';
 		return;
 	}
-	$i = 0;
 	foreach ( $sources as $url => $source ) {
-		if ( 5 === $i ) {
-			/* translators: %d: count */
-			echo '<details><summary class="st-muted">' . esc_html( sprintf( __( '%d more', 'keel-speed-security' ), count( $sources ) - 5 ) ) . '</summary>';
-		}
 		$url   = (string) $url;
 		$count = (int) $source[0];
 		echo '<div class="st-404__source">';
 		if ( '' === $url ) {
-			echo '<span class="st-muted">' . esc_html__( 'Direct (no page sent: typed in, bookmark, app or bot)', 'keel-speed-security' ) . '</span>';
+			echo '<span>' . esc_html__( 'Direct', 'keel-speed-security' ) . '</span> <span class="st-muted">' . esc_html__( '(no page sent: typed in, a bookmark, an app, or a bot)', 'keel-speed-security' ) . '</span>';
 		} else {
+			$note = keel_404_source_note( $url );
 			echo '<a href="' . esc_url( $url ) . '" target="_blank" rel="noopener noreferrer">' . esc_html( $url ) . '</a>';
+			if ( $note ) {
+				echo ' <span class="st-muted">(' . esc_html( $note ) . ')</span>';
+			}
 		}
 		/* translators: 1: visits, 2: time */
-		echo ' <span class="st-muted">' . esc_html( $count ? sprintf( _n( '%1$s visit, last %2$s ago', '%1$s visits, last %2$s ago', $count, 'keel-speed-security' ), number_format_i18n( $count ), human_time_diff( (int) $source[1] ) ) : __( 'before the full list was kept', 'keel-speed-security' ) ) . '</span>';
+		echo ' <span class="st-muted">&middot; ' . esc_html( $count ? sprintf( _n( '%1$s visit, last %2$s ago', '%1$s visits, last %2$s ago', $count, 'keel-speed-security' ), number_format_i18n( $count ), human_time_diff( (int) $source[1] ) ) : __( 'before the full list was kept', 'keel-speed-security' ) ) . '</span>';
 		echo '</div>';
-		$i++;
-	}
-	if ( $i > 5 ) {
-		echo '</details>';
 	}
 }
 

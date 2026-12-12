@@ -60,7 +60,7 @@ function keel_uninstall_site() {
 	}
 
 	// Tables.
-	foreach ( array( 'log', 'bans', '404', 'mail' ) as $keel_table ) {
+	foreach ( array( 'log', 'bans', '404', 'mail', 'traffic' ) as $keel_table ) {
 		$wpdb->query( $wpdb->prepare( 'DROP TABLE IF EXISTS %i', $wpdb->prefix . 'keel_' . $keel_table ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.DirectDatabaseQuery.SchemaChange
 	}
 	foreach ( array( 'keel_db_version', 'keel_active_bans', 'keel_settings_defaults', 'keel_firewall_hits', 'keel_preload_queue', 'keel_preload_status', 'keel_google_oauth', 'keel_indexnow_key', 'keel_indexnow_log', 'keel_wizard_done', 'keel_tour_done', 'keel_disabled_sections', 'keel_telemetry', 'keel_telemetry_version', 'keel_telemetry_pending', 'keel_recent_updates', 'keel_site_ready', 'keel_integrity_versions', 'keel_ui_mode' ) as $keel_option ) {

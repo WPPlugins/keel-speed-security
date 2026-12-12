@@ -97,3 +97,12 @@
 .keel-media__remove {
     color: #b32d2e;
 }
+
+/* Rich result editor */
+.keel-schema__group { margin-top: 12px; }
+.keel-schema__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 14px; }
+.keel-schema__f label { display: flex; flex-direction: column; gap: 3px; }
+.keel-schema__f label > span { font-weight: 600; }
+.keel-schema__f--wide { grid-column: 1 / -1; }
+.keel-schema__f .description { display: block; margin-top: 2px; }
+.keel-schema__test { margin: 12px 0 0; }

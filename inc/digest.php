@@ -28,8 +28,13 @@ function keel_warn( $title, $text, $urgent = false, $type = '' ) {
 		return false;
 	}
 	$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
-	if ( $urgent || ! keel_setting( 'warnings_daily' ) ) {
-		return keel_mail( $to, '[' . $site . '] ' . $title, $text, array( 'tone' => $urgent ? 'bad' : 'warn' ) );
+	if ( function_exists( 'keel_alert_muted' ) && 'weekly_report' !== $type && keel_alert_muted( $title, $type ) ) {
+		return true;
+	}
+	// Over the hourly limit, alerts wait for the daily email.
+	if ( ( $urgent || ! keel_setting( 'warnings_daily' ) ) && ! ( function_exists( 'keel_alert_over_limit' ) && keel_alert_over_limit() ) ) {
+		$footer = function_exists( 'keel_alert_footer' ) ? keel_alert_footer( $title, $type ) : '';
+		return keel_mail( $to, '[' . $site . '] ' . $title, $text . $footer, array( 'tone' => $urgent ? 'bad' : 'warn' ) );
 	}
 
 	$items = keel_digest_get();

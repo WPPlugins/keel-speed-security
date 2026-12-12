@@ -98,7 +98,51 @@ function keel_ip_is_public( $ip ) {
  * @return bool
  */
 function keel_ip_is_trusted( $ip ) {
-	return ! keel_ip_is_public( $ip ) || keel_ip_in_list( $ip, 'ip_whitelist' );
+	return ! keel_ip_is_public( $ip ) || keel_ip_in_list( $ip, 'ip_whitelist' ) || in_array( $ip, keel_own_addresses(), true );
+}
+
+/**
+ * Addresses of this server and of the hub, which must never be banned: a ban written to
+ * .htaccess would stop the site's own scheduled tasks and the hub's checks.
+ *
+ * @return string[]
+ */
+function keel_own_addresses() {
+	static $list = null;
+	if ( null !== $list ) {
+		return $list;
+	}
+	$list = get_transient( 'keel_own_addresses' );
+	if ( is_array( $list ) ) {
+		return $list;
+	}
+	$found = array();
+	if ( ! empty( $_SERVER['SERVER_ADDR'] ) ) {
+		$found[] = sanitize_text_field( wp_unslash( $_SERVER['SERVER_ADDR'] ) );
+	}
+	$hosts = array( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+	if ( function_exists( 'keel_hub_url' ) ) {
+		$hosts[] = (string) wp_parse_url( keel_hub_url(), PHP_URL_HOST );
+	}
+	foreach ( array_unique( array_filter( $hosts ) ) as $host ) {
+		$addr = gethostbyname( $host );
+		if ( $addr !== $host ) {
+			$found[] = $addr;
+		}
+	}
+	// A CDN's address is shared with everyone behind it, so it is never trusted.
+	$list = array_values(
+		array_unique(
+			array_filter(
+				$found,
+				function ( $a ) {
+					return filter_var( $a, FILTER_VALIDATE_IP ) && keel_ip_is_public( $a ) && ! ( function_exists( 'keel_ip_is_cloudflare' ) && keel_ip_is_cloudflare( $a ) );
+				}
+			)
+		)
+	);
+	set_transient( 'keel_own_addresses', $list, DAY_IN_SECONDS );
+	return $list;
 }
 
 // Bans.
@@ -428,6 +472,7 @@ function keel_firewall_reason_label( $reason ) {
 		'flood'        => __( 'Too many requests', 'keel-speed-security' ),
 		'hidden_login' => __( 'Used the hidden login page', 'keel-speed-security' ),
 		'account'      => __( 'Guessed the password of an attacked account', 'keel-speed-security' ),
+		'manual'       => __( 'Blocked by you', 'keel-speed-security' ),
 	);
 	return $labels[ $reason ] ?? $reason;
 }
@@ -457,7 +502,7 @@ function keel_firewall_block_reason( $ip ) {
 		}
 	}
 
-	if ( function_exists( 'keel_blocklist_match' ) ) {
+	if ( function_exists( 'keel_blocklist_match' ) && ! keel_is_search_crawler( $ip ) ) {
 		$list = keel_blocklist_match( $ip );
 		if ( $list ) {
 			return $list;
@@ -543,9 +588,17 @@ function keel_firewall_waf_reason() {
 		'code'      => '#(\b(base64_decode|eval|assert|system|passthru|shell_exec|proc_open|popen|exec)\s*\(|\$\{jndi:|\{\{\s*7\s*\*\s*7\s*\}\}|<\?php)#i',
 	);
 
+	$path = (string) wp_parse_url( $uri, PHP_URL_PATH );
 	foreach ( $rules as $rule => $pattern ) {
 		if ( preg_match( $pattern, $subject, $match ) ) {
 			$sample = substr( sanitize_text_field( $match[0] ), 0, 60 );
+			if ( function_exists( 'keel_waf_allowed' ) && keel_waf_allowed( $rule, $path ) ) {
+				continue; // Allowed as a false alarm.
+			}
+			if ( function_exists( 'keel_waf_learning' ) && keel_waf_learning() ) {
+				keel_waf_learn( $rule, $path, $sample );
+				return '';
+			}
 
 
 			/* translators: 1: rule, 2: matched text, 3: URL */
@@ -600,6 +653,10 @@ function keel_firewall_gate() {
 			keel_firewall_probe( $reason . ': ' . $path, sprintf( __( 'Stopped %1$s on %2$s', 'keel-speed-security' ), $reason, '' === $path ? '/' : $path ) );
 		}
 	}
+	if ( '' === $reason && function_exists( 'keel_firewall_extra_reason' ) ) {
+		$reason = keel_firewall_extra_reason( $ip );
+		$log    = $log || '' !== $reason;
+	}
 	if ( '' === $reason && function_exists( 'keel_ai_block_reason' ) ) {
 		$reason = keel_ai_block_reason();
 	}
@@ -618,6 +675,7 @@ function keel_firewall_gate() {
 	if ( $log ) {
 		keel_firewall_gate_log( $ip, $reason );
 	}
+	$GLOBALS['keel_block_reason'] = $reason; // Read by live traffic.
 
 	$ban = keel_firewall_ban_for( $ip );
 	if ( $ban && 'shared' === $ban['reason'] ) {
@@ -635,11 +693,34 @@ function keel_firewall_gate() {
 		'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%1$s</title></head><body style="font:16px/1.6 -apple-system,Segoe UI,Roboto,sans-serif;color:#111827;background:#f6f7f9;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;"><main style="max-width:440px;background:#fff;padding:32px;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.08);"><h1 style="margin:0 0 8px;font-size:22px;">%1$s</h1><p style="margin:0 0 12px;color:#4b5563;">%2$s</p><p style="margin:0;font-size:13px;color:#9ca3af;">%3$s</p></main></body></html>',
 		esc_html__( 'Access denied', 'keel-speed-security' ),
 		esc_html__( 'Your connection has been blocked for security reasons. If you think this is a mistake, contact the site owner and include the reference below.', 'keel-speed-security' ),
-		esc_html( sprintf( /* translators: 1: IP, 2: time */ __( 'IP %1$s, %2$s', 'keel-speed-security' ), $ip, gmdate( 'Y-m-d H:i' ) . ' UTC' ) )
+		esc_html( sprintf( /* translators: 1: IP, 2: time */ __( 'IP %1$s, %2$s', 'keel-speed-security' ), $ip, gmdate( 'Y-m-d H:i' ) . ' UTC' ) ) . '</p>' . apply_filters( 'keel_block_page_extra', '', $ip, $reason ) . '<p style="display:none">'
 	);
 	exit;
 }
 add_action( 'init', 'keel_firewall_gate', 1 );
+
+/**
+ * Whether the visitor is a real Google, Bing, Apple, DuckDuckGo or Yandex crawler.
+ *
+ * @param string $ip IP.
+ * @return bool
+ */
+function keel_is_search_crawler( $ip ) {
+	$agent = isset( $_SERVER['HTTP_USER_AGENT'] ) ? (string) wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+	if ( ! preg_match( '/googlebot|google-inspectiontool|bingbot|applebot|duckduckbot|yandexbot/i', $agent ) ) {
+		return false;
+	}
+	$key    = 'keel_crawler_' . md5( $ip );
+	$cached = get_transient( $key );
+	if ( false !== $cached ) {
+		return 'yes' === $cached;
+	}
+	$host = function_exists( 'gethostbyaddr' ) ? (string) @gethostbyaddr( $ip ) : ''; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	$ok   = (bool) preg_match( '/\.(googlebot\.com|google\.com|googleusercontent\.com|search\.msn\.com|applebot\.apple\.com|duckduckgo\.com|yandex\.(ru|net|com))$/i', $host )
+		&& in_array( $ip, (array) @gethostbynamel( $host ), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+	set_transient( $key, $ok ? 'yes' : 'no', DAY_IN_SECONDS );
+	return $ok;
+}
 
 function keel_rate_limit_reason( $ip ) {
 	return '';

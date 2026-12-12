@@ -47,7 +47,7 @@ function keel_simple_cards() {
 			'title'    => __( 'Faster website', 'keel-speed-security' ),
 			'text'     => __( 'Pictures load when they are needed and get smaller, pages get lighter, and old clutter is cleaned from the database every week.', 'keel-speed-security' ),
 			'sections' => array( 'speed/lazy', 'speed/images', 'speed/minify', 'speed/database', 'speed/background', 'cleanup/frontend' ),
-			'fields'   => array( 'lazy_enabled', 'preload_hero', 'webp_on_upload', 'webp_quality', 'prefetch_enabled', 'minify_html', 'minify_css', 'db_cleanup_enabled', 'disable_emojis', 'heartbeat_mode' ),
+			'fields'   => array( 'lazy_enabled', 'preload_hero', 'webp_on_upload', 'webp_quality', 'compress_on_upload', 'prefetch_enabled', 'minify_html', 'minify_css', 'db_cleanup_enabled', 'disable_emojis', 'heartbeat_mode' ),
 		),
 		'cache'       => array(
 			'icon'     => 'zap',

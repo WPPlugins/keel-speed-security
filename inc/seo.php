@@ -518,7 +518,7 @@ function keel_seo_schema( $seo ) {
 
 	return array(
 		'@context' => 'https://schema.org',
-		'@graph'   => array_values( (array) apply_filters( 'keel_seo_schema_graph', $graph, $seo ) ), // Per-page rich results: inc/seo-fields.php.
+		'@graph'   => array_values( (array) apply_filters( 'keel_seo_schema_graph', $graph, $seo ) ), // Site entity and per-page rich results: inc/schema.php.
 	);
 }
 

@@ -152,6 +152,128 @@ if ( keel_setting( 'redirects_enabled' ) ) {
 
 // 404 log.
 
+/**
+ * Who a visitor is, from the browser string.
+ *
+ * @param string $agent User agent.
+ * @return array { 0: people|search|tools|bots, 1: readable name }.
+ */
+function keel_404_visitor( $agent ) {
+	$agent = (string) $agent;
+	$known = array(
+		// Search engines: a missing page they visit is one they have a link to.
+		'search' => array(
+			'Googlebot-Image'        => 'Google Images',
+			'Google-InspectionTool'  => 'Google Search Console test',
+			'GoogleOther'            => 'Google (other crawler)',
+			'Googlebot'              => 'Google',
+			'bingbot'                => 'Bing',
+			'Applebot'               => 'Apple (Siri, Spotlight)',
+			'DuckDuckBot'            => 'DuckDuckGo',
+			'YandexBot'              => 'Yandex',
+			'Baiduspider'            => 'Baidu',
+			'Slurp'                  => 'Yahoo',
+			'PetalBot'               => 'Huawei Petal',
+			'Qwantbot'               => 'Qwant',
+			'SeznamBot'              => 'Seznam',
+			'Yeti'                   => 'Naver',
+		),
+		// Test tools and services people use on purpose.
+		'tools'  => array(
+			'Chrome-Lighthouse'      => 'PageSpeed / Lighthouse test',
+			'Privacy Preserving Prefetch Proxy' => 'Chrome prefetch (checks /.well-known/traffic-advice)',
+			'KeelLinkCheck'          => 'Keel link check',
+			'KeelSiteCheck'          => 'Keel site check',
+			'Google-PageRenderer'    => 'Google page preview',
+			'facebookexternalhit'    => 'Facebook link preview',
+			'Twitterbot'             => 'X / Twitter link preview',
+			'LinkedInBot'            => 'LinkedIn link preview',
+			'Slackbot'               => 'Slack link preview',
+			'WhatsApp'               => 'WhatsApp link preview',
+			'TelegramBot'            => 'Telegram link preview',
+			'Discordbot'             => 'Discord link preview',
+			'UptimeRobot'            => 'UptimeRobot monitor',
+			'Pingdom'                => 'Pingdom monitor',
+			'MerchantSecurityScanner' => 'Stripe security scanner',
+		),
+		// Everything else that is not a person.
+		'bots'   => array(
+			'GPTBot'                 => 'OpenAI GPTBot (AI)',
+			'OAI-SearchBot'          => 'OpenAI search (AI)',
+			'ChatGPT-User'           => 'ChatGPT browsing (AI)',
+			'ClaudeBot'              => 'Anthropic ClaudeBot (AI)',
+			'PerplexityBot'          => 'Perplexity (AI)',
+			'CCBot'                  => 'Common Crawl (AI data)',
+			'Bytespider'             => 'ByteDance (AI)',
+			'Amazonbot'              => 'Amazon',
+			'meta-externalagent'     => 'Meta (AI)',
+			'SemrushBot'             => 'Semrush (SEO tool)',
+			'AhrefsBot'              => 'Ahrefs (SEO tool)',
+			'MJ12bot'                => 'Majestic (SEO tool)',
+			'DotBot'                 => 'Moz (SEO tool)',
+			'DataForSeoBot'          => 'DataForSEO (SEO tool)',
+			'BLEXBot'                => 'BLEXBot (SEO tool)',
+			'Dataprovider'           => 'Dataprovider.com',
+			'BuiltWith'              => 'BuiltWith',
+			'python-requests'        => 'Python script',
+			'curl/'                  => 'curl (command line)',
+			'Wget'                   => 'wget (command line)',
+			'Go-http-client'         => 'Go script',
+			'okhttp'                 => 'Java / Android script',
+			'node-fetch'             => 'Node.js script',
+			'axios'                  => 'Node.js script',
+			'HeadlessChrome'         => 'Headless Chrome (automated)',
+		),
+	);
+	foreach ( $known as $kind => $names ) {
+		foreach ( $names as $needle => $label ) {
+			if ( false !== stripos( $agent, $needle ) ) {
+				return array( $kind, $label );
+			}
+		}
+	}
+	if ( '' === trim( $agent ) || 'Mozilla/5.0' === trim( $agent ) || preg_match( '/bot\b|bot\/|crawl|spider|scan|fetch|http-?client|java\/|libwww|scrapy|php\/|ruby|perl|^mozilla\/5\.0 \(compatible; [^)]*\)$/i', $agent ) ) {
+		if ( preg_match( '/compatible; ([^;\/)]+)/i', $agent, $m ) ) {
+			return array( 'bots', trim( $m[1] ) );
+		}
+		return array( 'bots', '' === trim( $agent ) ? 'No browser name' : 'Unknown bot or script' );
+	}
+	// A normal browser: a person, or a bot pretending to be one.
+	$browser = preg_match( '/Edg\//', $agent ) ? 'Edge' : ( preg_match( '/Firefox\//', $agent ) ? 'Firefox' : ( preg_match( '/Chrome\//', $agent ) ? 'Chrome' : ( preg_match( '/Safari\//', $agent ) ? 'Safari' : 'Browser' ) ) );
+	$os      = preg_match( '/iPhone|iPad/', $agent ) ? 'iPhone/iPad' : ( preg_match( '/Android/', $agent ) ? 'Android' : ( preg_match( '/Windows/', $agent ) ? 'Windows' : ( preg_match( '/Mac OS X/', $agent ) ? 'Mac' : ( preg_match( '/Linux/', $agent ) ? 'Linux' : '' ) ) ) );
+	// Real browsers always name themselves; a bare "Mozilla/5.0 (X11; Linux)" or "Name/1.0 (+https://...)" is a script.
+	if ( 'Browser' === $browser ) {
+		if ( preg_match( '/^([A-Za-z][\w.-]{2,40})\/[\d.]+/', $agent, $m ) && 'Mozilla' !== $m[1] ) {
+			return array( 'bots', $m[1] );
+		}
+		return array( 'bots', $os ? sprintf( 'Fake browser on %s (no browser name)', $os ) : 'Unknown bot or script' );
+	}
+	return array( 'people', $os ? sprintf( '%s on %s', $browser, $os ) : $browser );
+}
+
+/**
+ * Visitor types of a 404 row: label => { 0: visits, 1: last seen, 2: kind }.
+ *
+ * @param object $row 404 row.
+ * @return array
+ */
+function keel_404_agents( $row ) {
+	$agents = isset( $row->agents ) && $row->agents ? json_decode( (string) $row->agents, true ) : array();
+	$agents = is_array( $agents ) ? $agents : array();
+	if ( ! $agents && isset( $row->last_agent ) ) {
+		// Rows from before visitor types were kept: only the last browser.
+		$who                = keel_404_visitor( $row->last_agent );
+		$agents[ $who[1] ] = array( (int) $row->hits, (int) $row->last_seen, $who[0] );
+	}
+	uasort(
+		$agents,
+		function ( $a, $b ) {
+			return (int) $b[0] <=> (int) $a[0];
+		}
+	);
+	return $agents;
+}
+
 if ( keel_setting( 'log_404' ) ) {
 	add_action(
 		'template_redirect',
@@ -181,7 +303,7 @@ if ( keel_setting( 'log_404' ) ) {
 			$table = keel_table( '404' );
 			$now   = time();
 			// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$row     = $wpdb->get_row( $wpdb->prepare( 'SELECT referer, sources, last_seen FROM %i WHERE path = %s', $table, $path ) );
+			$row     = $wpdb->get_row( $wpdb->prepare( 'SELECT referer, sources, last_seen, agents FROM %i WHERE path = %s', $table, $path ) );
 			$sources = $row && function_exists( 'keel_404_sources' ) ? keel_404_sources( $row ) : array();
 			$known   = $sources[ $referer ] ?? array( 0, 0 );
 			$sources[ $referer ] = array( (int) $known[0] + 1, $now );
@@ -195,9 +317,20 @@ if ( keel_setting( 'log_404' ) ) {
 				}
 				$sources = $keep;
 			}
+			// Same for who visited: at most 10 visitor types.
+			$who    = keel_404_visitor( $agent );
+			$agents = $row && ! empty( $row->agents ) ? (array) json_decode( (string) $row->agents, true ) : array();
+			$seen   = $agents[ $who[1] ] ?? array( 0, 0, $who[0] );
+			$agents[ $who[1] ] = array( (int) $seen[0] + 1, $now, $who[0] );
+			if ( count( $agents ) > 10 ) {
+				uasort( $agents, function ( $a, $b ) { return ( (int) $b[0] <=> (int) $a[0] ) ?: ( (int) $b[1] <=> (int) $a[1] ); } );
+				$last   = $agents[ $who[1] ];
+				$agents = array_slice( $agents, 0, 9, true );
+				$agents[ $who[1] ] = $last;
+			}
 			$wpdb->query(
-				$wpdb->prepare( "INSERT INTO %i (path, hits, last_seen, referer, sources, last_url, last_agent) VALUES (%s, 1, %d, %s, %s, %s, %s)
-					ON DUPLICATE KEY UPDATE hits = hits + 1, last_seen = VALUES(last_seen), referer = IF(VALUES(referer) = '', referer, VALUES(referer)), sources = VALUES(sources), last_url = VALUES(last_url), last_agent = VALUES(last_agent)", $table, $path, $now, substr( $referer, 0, 255 ), (string) wp_json_encode( $sources, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), $full, $agent )
+				$wpdb->prepare( "INSERT INTO %i (path, hits, last_seen, first_seen, referer, sources, last_url, last_agent, agents) VALUES (%s, 1, %d, %d, %s, %s, %s, %s, %s)
+					ON DUPLICATE KEY UPDATE hits = hits + 1, last_seen = VALUES(last_seen), referer = IF(VALUES(referer) = '', referer, VALUES(referer)), sources = VALUES(sources), last_url = VALUES(last_url), last_agent = VALUES(last_agent), agents = VALUES(agents)", $table, $path, $now, $now, substr( $referer, 0, 255 ), (string) wp_json_encode( $sources, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ), $full, $agent, (string) wp_json_encode( $agents, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE ) )
 			);
 			// phpcs:enable
 		},
@@ -236,6 +369,21 @@ add_action(
 		check_admin_referer( 'keel_redirect_delete' );
 		keel_redirect_delete( isset( $_POST['from'] ) ? sanitize_text_field( wp_unslash( $_POST['from'] ) ) : '' );
 		wp_safe_redirect( keel_admin_url( 'tools', 'redirects', array( 'notice' => 'redirect_deleted' ) ) );
+		exit;
+	}
+);
+
+add_action(
+	'admin_post_keel_404_delete',
+	function () {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Not allowed.', 'keel-speed-security' ) );
+		}
+		check_admin_referer( 'keel_404_delete' );
+		global $wpdb;
+		$wpdb->delete( keel_table( '404' ), array( 'path' => isset( $_POST['path'] ) ? sanitize_text_field( wp_unslash( $_POST['path'] ) ) : '' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$view = isset( $_POST['view'] ) ? sanitize_key( $_POST['view'] ) : '';
+		wp_safe_redirect( keel_admin_url( 'tools', 'redirects', array_filter( array( 'notice' => '404_deleted', 'view' => $view ) ) ) . '#st-404' );
 		exit;
 	}
 );

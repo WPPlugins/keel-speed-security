@@ -205,7 +205,6 @@ add_action(
 	2
 );
 
-
 // "Hide from search engines": noindex + sitemap.
 
 add_filter(

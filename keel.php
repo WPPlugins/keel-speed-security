@@ -3,7 +3,7 @@
  * Plugin Name:       Keel Speed & Security
  * Plugin URI:        https://keelwp.com/download/
  * Description:       Speed, caching, SEO, security, firewall, monitoring, backups and everyday site tools in one place, with a visual settings page where every option is explained. Made by WP to Headless.
- * Version:           1.2.10
+ * Version:           1.2.11
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Author:            WpToHeadless
@@ -50,7 +50,7 @@ if ( defined( 'KEEL_FILE' ) || function_exists( 'mp_setting' ) ) {
 }
 unset( $keel_active );
 
-define( 'KEEL_VERSION', '1.2.10' );
+define( 'KEEL_VERSION', '1.2.11' );
 define( 'KEEL_EDITION', $keel_edition );
 define( 'KEEL_EDITION_RANK', $keel_rank );
 define( 'KEEL_FILE', __FILE__ );
@@ -127,6 +127,13 @@ $keel_modules = array(
 	'breadcrumbs', // Breadcrumb trail.
 	'ai', // AI crawler rules + /llms.txt.
 	'telemetry', // Opt-in daily site stats report to the Keel Hub.
+	'passkeys', // Log in with a passkey (WebAuthn).
+	'login-guard', // Required passkey or app for chosen roles, safe roles for new accounts.
+	'firewall-plus', // Fake crawlers, referrer and hostname rules, block page forms, surge alerts, learning mode, CDN presets, .htaccess test.
+	'traffic', // Live traffic and owner lookup.
+	'scan-plus', // Closed plugins, spam blocklists, upload checks, daily quick check.
+	'alert-plus', // Hourly alert limit, stop links, summary top lists.
+	'diagnostics', // Diagnostics page and dashboard news.
 	'admin-common', // Settings URLs + "Clear cache" toolbar button.
 );
 
