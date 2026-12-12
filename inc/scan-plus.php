@@ -372,6 +372,19 @@ function keel_quick_scan() {
 				continue;
 			}
 			$result['files']++;
+			// Keel's own files hold the patterns; compare them with the shipped checksums instead.
+			$where = keel_fscan_where( keel_fscan_rel( $path ) );
+			if ( keel_fscan_is_keel( $where ) ) {
+				$manifest = keel_fscan_manifest( $where );
+				$shipped  = null !== $manifest ? ( $manifest[ $where['sub'] ] ?? null ) : null;
+				if ( null === $manifest || 'checksums.json' === $where['sub'] || ( null !== $shipped && hash_file( 'sha256', $path ) === $shipped ) ) {
+					continue;
+				}
+				if ( null !== $shipped || 'php' === $kind ) {
+					$result['found'][] = array( 'rel' => keel_fscan_rel( $path ), 'title' => __( 'Keel file that differs from the released version', 'keel-speed-security' ) );
+				}
+				continue;
+			}
 			$hits = keel_fscan_match( (string) keel_read_file( $path ), $kind );
 			$hits = array_filter( $hits, function ( $h ) { return in_array( $h['severity'], array( 'critical', 'high' ), true ) && 'low' !== $h['confidence']; } );
 			if ( $hits || ( $in_media && 'php' === $kind && 'index.php' !== $info->getFilename() ) ) {

@@ -4,7 +4,7 @@ Tags: security, cache, performance, seo, firewall
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.11
+Stable tag: 1.2.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -164,6 +164,9 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 
 == Changelog ==
 
+= 1.2.12 =
+* Fixed: the daily quick check reported Keel's own scanner file as suspicious after updating to 1.2.11. Keel's files are now compared with the released version instead.
+
 = 1.2.11 =
 * Passkeys: anyone can log in with a fingerprint, face or phone screen lock instead of a password. Add them in your profile, on the WooCommerce account page or with [keel_login_security]. You can require a passkey (or an authenticator app in Keel Pro) for chosen roles, with a few days to set it up.
 * New accounts can no longer give themselves the administrator or editor role, and the default role for new users stays safe. Optional alert for every new account.
@@ -269,6 +272,9 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 * First release on WordPress.org.
 
 == Upgrade Notice ==
+
+= 1.2.12 =
+Fixes a false "suspicious file" alert about Keel's own scanner from 1.2.11.
 
 = 1.2.11 =
 Passkeys, live traffic, a firewall that learns, Diagnostics and many new checks. Keel no longer bans its own server.
