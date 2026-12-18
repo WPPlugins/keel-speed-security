@@ -138,16 +138,16 @@ function keel_seo_meta_box( $post ) {
 		</div>
 
 		<p class="keel-seo__field">
-			<label for="keel-seo-title"><strong><?php esc_html_e( 'SEO title', 'keel-speed-security' ); ?></strong>
-				<span class="keel-seo__count" data-mp-count="keel-seo-title" data-max="60"></span></label>
-			<input type="text" id="keel-seo-title" name="keel_seo_title" value="<?php echo esc_attr( $title ); ?>" placeholder="<?php echo esc_attr( $auto_title ); ?>" class="widefat">
+			<label for="keel-seo-field-title"><strong><?php esc_html_e( 'SEO title', 'keel-speed-security' ); ?></strong>
+				<span class="keel-seo__count" data-mp-count="keel-seo-field-title" data-max="60"></span></label>
+			<input type="text" id="keel-seo-field-title" name="keel_seo_title" value="<?php echo esc_attr( $title ); ?>" placeholder="<?php echo esc_attr( $auto_title ); ?>" class="widefat">
 			<span class="description"><?php esc_html_e( 'The blue headline in Google. Leave empty to use "Page title | Site name". Aim for 60 characters or fewer.', 'keel-speed-security' ); ?></span>
 		</p>
 
 		<p class="keel-seo__field">
-			<label for="keel-seo-description"><strong><?php esc_html_e( 'SEO description', 'keel-speed-security' ); ?></strong>
-				<span class="keel-seo__count" data-mp-count="keel-seo-description" data-max="155"></span></label>
-			<textarea id="keel-seo-description" name="keel_seo_description" rows="3" class="widefat" placeholder="<?php echo esc_attr( $auto_desc ); ?>"><?php echo esc_textarea( $description ); ?></textarea>
+			<label for="keel-seo-field-desc"><strong><?php esc_html_e( 'SEO description', 'keel-speed-security' ); ?></strong>
+				<span class="keel-seo__count" data-mp-count="keel-seo-field-desc" data-max="155"></span></label>
+			<textarea id="keel-seo-field-desc" name="keel_seo_description" rows="3" class="widefat" placeholder="<?php echo esc_attr( $auto_desc ); ?>"><?php echo esc_textarea( $description ); ?></textarea>
 			<span class="description"><?php esc_html_e( 'The text under the headline in Google and in social shares. Leave empty to use the excerpt or the site default. Aim for about 155 characters.', 'keel-speed-security' ); ?></span>
 		</p>
 
@@ -163,6 +163,8 @@ function keel_seo_meta_box( $post ) {
 		</div>
 
 			<p class="keel-seo__field"><strong><?php esc_html_e( 'Rich result in Google', 'keel-speed-security' ); ?></strong> <span class="description"><?php esc_html_e( 'FAQ, product and local business results are part of Keel Pro.', 'keel-speed-security' ); ?></span></p>
+
+		<?php do_action( 'keel_seo_box_after', $post ); ?>
 
 		<p class="keel-seo__field">
 			<label><input type="checkbox" name="keel_seo_noindex" value="1" <?php checked( $noindex ); ?>> <?php esc_html_e( 'Hide this page from search engines', 'keel-speed-security' ); ?></label><br>

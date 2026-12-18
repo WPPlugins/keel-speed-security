@@ -47,6 +47,48 @@ if ( 'editor' === $keel_heartbeat ) {
 }
 unset( $keel_heartbeat );
 
+// Autosave interval (the AUTOSAVE_INTERVAL constant is set before plugins load).
+
+$keel_autosave = (int) keel_setting( 'autosave_interval' );
+if ( $keel_autosave >= 10 && 60 !== $keel_autosave ) {
+	// Block editor.
+	add_filter(
+		'block_editor_settings_all',
+		function ( $settings ) use ( $keel_autosave ) {
+			$settings['autosaveInterval'] = $keel_autosave;
+			return $settings;
+		}
+	);
+	// Classic editor.
+	add_action(
+		'admin_enqueue_scripts',
+		function () use ( $keel_autosave ) {
+			$scripts = wp_scripts();
+			if ( isset( $scripts->registered['autosave'] ) ) {
+				$data = (string) $scripts->get_data( 'autosave', 'data' );
+				$scripts->add_data( 'autosave', 'data', preg_replace( '/"autosaveInterval":"?\d+"?/', '"autosaveInterval":"' . $keel_autosave . '"', $data ) );
+			}
+		},
+		99
+	);
+}
+unset( $keel_autosave );
+
+// WooCommerce cart fragments only where the cart matters.
+
+if ( keel_setting( 'wc_cart_fragments' ) ) {
+	add_action(
+		'wp_enqueue_scripts',
+		function () {
+			if ( ! function_exists( 'is_woocommerce' ) || is_woocommerce() || is_cart() || is_checkout() || ( function_exists( 'is_account_page' ) && is_account_page() ) ) {
+				return;
+			}
+			wp_dequeue_script( 'wc-cart-fragments' );
+		},
+		999
+	);
+}
+
 // Revisions.
 
 if ( ! defined( 'WP_POST_REVISIONS' ) || true === WP_POST_REVISIONS ) {
@@ -157,7 +199,9 @@ function keel_strip_jpeg_metadata( $file ) {
 	}
 
 	imagejpeg( $img, $file, 90 ); // GD writes no metadata.
-	imagedestroy( $img );
+	if ( PHP_VERSION_ID < 80000 ) {
+		imagedestroy( $img ); // Freed automatically from PHP 8; deprecated in 8.5.
+	}
 }
 add_filter( 'wp_handle_upload', 'keel_optimize_upload', 5 );
 

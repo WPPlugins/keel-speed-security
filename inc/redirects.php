@@ -130,7 +130,7 @@ if ( keel_setting( 'redirects_enabled' ) ) {
 			$path = keel_redirect_path( '' !== $base && 0 === strpos( $path, $base ) ? substr( $path, strlen( $base ) ) : $path );
 
 			$redirect = keel_redirect_match( rawurldecode( $path ) );
-			if ( ! $redirect ) {
+			if ( ! $redirect || ( ! empty( $redirect['only404'] ) && ! is_404() ) ) {
 				return;
 			}
 
@@ -338,6 +338,96 @@ if ( keel_setting( 'log_404' ) ) {
 	);
 }
 
+/**
+ * Path of a URL relative to the site (without a subfolder install's base).
+ *
+ * @param string $url URL.
+ * @return string
+ */
+function keel_relative_path( $url ) {
+	$base = untrailingslashit( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) );
+	$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+	if ( '' !== $base && 0 === strpos( $path, $base ) ) {
+		$path = substr( $path, strlen( $base ) );
+	}
+	return keel_redirect_path( $path );
+}
+
+
+// A published page moved to the trash: offer a redirect for its address.
+if ( keel_setting( 'redirects_enabled' ) ) {
+	add_action(
+		'wp_trash_post',
+		function ( $post_id ) {
+			$post = get_post( $post_id );
+			if ( ! $post || 'publish' !== $post->post_status || ! is_post_type_viewable( $post->post_type ) || ! current_user_can( 'manage_options' ) ) {
+				return;
+			}
+			$from = keel_relative_path( get_permalink( $post ) );
+			if ( '/' === $from || keel_redirect_match( $from ) ) {
+				return;
+			}
+			// A sensible place to send people: the parent page, the first category, or the home page.
+			$to = '/';
+			if ( $post->post_parent && 'publish' === get_post_status( $post->post_parent ) ) {
+				$to = keel_relative_path( get_permalink( $post->post_parent ) );
+			} else {
+				$cats = 'post' === $post->post_type ? get_the_category( $post_id ) : array();
+				$link = $cats ? get_category_link( $cats[0] ) : '';
+				$to   = $link ? keel_relative_path( $link ) : '/';
+			}
+			$list          = (array) get_transient( 'keel_trashed_' . get_current_user_id() );
+			$list[ $from ] = array( wp_strip_all_tags( get_the_title( $post ) ), $to, (int) $post_id );
+			set_transient( 'keel_trashed_' . get_current_user_id(), array_slice( $list, -10, null, true ), DAY_IN_SECONDS );
+		}
+	);
+
+	// Back from the trash: a redirect from its own address would hide it.
+	add_action(
+		'untrashed_post',
+		function ( $post_id ) {
+			$key  = 'keel_trashed_' . get_current_user_id();
+			$list = (array) get_transient( $key );
+			foreach ( $list as $from => $item ) {
+				if ( (int) ( $item[2] ?? 0 ) === (int) $post_id ) {
+					unset( $list[ $from ] );
+					if ( isset( keel_redirects()[ $from ] ) ) {
+						keel_redirect_delete( $from );
+						/* translators: %s: address */
+						keel_activity( __( 'Redirect removed', 'keel-speed-security' ), sprintf( __( '%s is back from the trash', 'keel-speed-security' ), $from ), 'content' );
+					}
+				}
+			}
+			set_transient( $key, $list, DAY_IN_SECONDS );
+		}
+	);
+
+	add_action(
+		'admin_notices',
+		function () {
+			$key  = 'keel_trashed_' . get_current_user_id();
+			$list = array_filter( (array) get_transient( $key ) );
+			if ( ! $list || ! current_user_can( 'manage_options' ) ) {
+				return;
+			}
+			delete_transient( $key );
+			foreach ( $list as $from => $item ) {
+				if ( keel_redirect_match( $from ) || 'trash' !== get_post_status( (int) $item[2] ) ) {
+					continue; // Handled or restored meanwhile.
+				}
+				$url = keel_admin_url( 'tools', 'redirects', array( 'from' => $from, 'to' => $item[1] ) );
+				echo '<div class="notice notice-info is-dismissible"><p>';
+				/* translators: 1: title, 2: address */
+				echo esc_html( sprintf( __( '"%1$s" is in the trash, so %2$s now shows "page not found" to visitors and Google.', 'keel-speed-security' ), $item[0], $from ) );
+				echo ' <a class="button button-small" href="' . esc_url( $url ) . '">';
+				/* translators: %s: address */
+				echo esc_html( sprintf( __( 'Redirect it to %s', 'keel-speed-security' ), $item[1] ) );
+				echo '</a></p></div>';
+			}
+		}
+	);
+}
+
 // Admin actions.
 
 add_action(
@@ -402,3 +492,134 @@ add_action(
 	}
 );
 
+
+// Chains and loops.
+
+/**
+ * A redirect target as a site path, or '' when it leaves the site.
+ *
+ * @param string $to Target.
+ * @return string
+ */
+function keel_redirect_target_path( $to ) {
+	if ( ! preg_match( '#^https?://#i', $to ) ) {
+		return keel_redirect_path( $to );
+	}
+	$home  = wp_parse_url( home_url( '/' ) );
+	$parts = wp_parse_url( $to );
+	if ( empty( $parts['host'] ) || strtolower( preg_replace( '/^www\./', '', $parts['host'] ) ) !== strtolower( preg_replace( '/^www\./', '', $home['host'] ?? '' ) ) ) {
+		return '';
+	}
+	$path = (string) ( $parts['path'] ?? '/' );
+	$base = untrailingslashit( (string) ( $home['path'] ?? '' ) );
+	if ( '' !== $base && 0 === strpos( $path, $base ) ) {
+		$path = substr( $path, strlen( $base ) );
+	}
+	return keel_redirect_path( $path );
+}
+
+/**
+ * Redirects that pass through another redirect, or come back to themselves.
+ *
+ * @return array[] Each: from, steps (paths), final, loop.
+ */
+function keel_redirect_problems() {
+	$out = array();
+	foreach ( keel_redirects() as $from => $redirect ) {
+		if ( '*' === substr( $from, -1 ) ) {
+			continue;
+		}
+		$steps = array( $from );
+		$to    = $redirect['to'];
+		$loop  = false;
+		for ( $i = 0; $i < 10; $i++ ) {
+			$path = keel_redirect_target_path( $to );
+			if ( '' === $path ) {
+				break; // Leaves the site.
+			}
+			if ( in_array( $path, $steps, true ) ) {
+				$loop    = true;
+				$steps[] = $path;
+				break;
+			}
+			$next = keel_redirect_match( $path );
+			if ( ! $next ) {
+				break;
+			}
+			$steps[] = $path;
+			$to      = $next['to'];
+		}
+		if ( $loop || count( $steps ) > 1 ) {
+			$out[] = array(
+				'from'  => $from,
+				'steps' => $steps,
+				'final' => $loop ? '' : $to,
+				'loop'  => $loop,
+			);
+		}
+	}
+	return $out;
+}
+
+add_filter(
+	'keel_admin_tools',
+	function ( $tools ) {
+		$tools['keel_redirect_fix_chains'] = array(
+			'tools',
+			'redirects',
+			function () {
+				$fixed     = 0;
+				$redirects = keel_redirects();
+				foreach ( keel_redirect_problems() as $p ) {
+					if ( ! $p['loop'] && isset( $redirects[ $p['from'] ] ) ) {
+						$redirects[ $p['from'] ]['to'] = $p['final'];
+						++$fixed;
+					}
+				}
+				update_option( KEEL_REDIRECTS, $redirects, true );
+				return array( 'redirect_chains_fixed', array( 'msg' => $fixed ) );
+			},
+		);
+		return $tools;
+	}
+);
+
+add_filter(
+	'keel_admin_notices',
+	function ( $texts ) {
+		return $texts + array(
+			/* translators: %m: count */
+			'redirect_chains_fixed' => array( 'ok', __( 'Fixed: %m redirects now go straight to the final page.', 'keel-speed-security' ) ),
+		);
+	}
+);
+
+/**
+ * Card in Redirects & 404s listing chains and loops.
+ */
+function keel_redirect_problems_card() {
+	$problems = keel_redirect_problems();
+	if ( ! $problems ) {
+		return;
+	}
+	$chains = count( array_filter( $problems, function ( $p ) {
+		return ! $p['loop'];
+	} ) );
+	keel_admin_card_open( __( 'Redirect chains and loops', 'keel-speed-security' ), 'alert', __( 'A chain sends visitors through several redirects before the page, which is slower and loses some ranking. A loop never reaches a page at all.', 'keel-speed-security' ) );
+	echo '<div class="st-table-wrap"><table class="st-table"><thead><tr><th>' . esc_html__( 'Problem', 'keel-speed-security' ) . '</th><th>' . esc_html__( 'Path', 'keel-speed-security' ) . '</th></tr></thead><tbody>';
+	foreach ( $problems as $p ) {
+		$path = array_map( 'esc_html', $p['steps'] );
+		if ( ! $p['loop'] ) {
+			$path[] = esc_html( $p['final'] );
+		}
+		echo '<tr><td>' . wp_kses( keel_admin_pill( $p['loop'] ? 'bad' : 'warn', $p['loop'] ? __( 'Loop', 'keel-speed-security' ) : __( 'Chain', 'keel-speed-security' ) ), keel_allowed_html() ) . '</td><td><code>' . implode( '</code> → <code>', $path ) . '</code></td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+	}
+	echo '</tbody></table></div>';
+	if ( $chains ) {
+		keel_admin_tool_button( 'keel_redirect_fix_chains', __( 'Point every chain straight at its final page', 'keel-speed-security' ), 'primary', 'wand' );
+	}
+	if ( count( $problems ) > $chains ) {
+		echo '<p class="st-muted">' . esc_html__( 'Loops have to be fixed by hand: delete or change one of the redirects in the loop below.', 'keel-speed-security' ) . '</p>';
+	}
+	keel_admin_card_close();
+}

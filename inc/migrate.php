@@ -170,8 +170,11 @@ function keel_migrate_names() {
 		'keel_passkeys', 'keel_passkey_handle', 'keel_strong_login_since', 'keel_strong_login_reminded',
 		'keel_waf_learned', 'keel_waf_allowed', 'keel_waf_learning_start', 'keel_proxy_ranges',
 		'keel_htaccess_selftest', 'keel_surge_refused', 'keel_surge_sent', 'keel_alert_sent',
-		'keel_alert_limit_note', 'keel_muted_alerts', 'keel_scan_extra', 'keel_quick_scan',
-		'keel_woo_endpoint_flushed', 'keel_news_feed', 'keel_own_addresses',
+		'keel_alert_limit_note', 'keel_muted_alerts', 'keel_scan_extra', 'keel_quick_scan', 'keel_seo_live',
+		'keel_cdn_status', 'keel_vitals_db', 'keel_vitals_today', 'keel_vitals_report', 'keel_vitals_gc',
+		'keel_ucss_stats', 'keel_asset_rules', 'keel_asset_map', 'keel_asset_scanned',
+		'keel_unused_media', 'keel_unused_media_time', 'keel_cron_paused', 'keel_update_window_last', 'keel_prof_until', 'keel_prof_data', 'keel_update_rules', 'keel_orphans', 'keel_orphans_work', 'keel_robots_extra', 'keel_htaccess_backups', 'keel_gsc_oauth', 'keel_gsc_property', 'keel_rank_history', 'keel_rank_updated', 'keel_consent_version', 'keel_consent_stats', 'keel_consent_log', 'keel_csp_allowed', 'keel_csp_seen', 'keel_csp_policy', 'keel_mixed_scan', 'keel_mixed_work', 'keel_dbscan', 'keel_dbscan_work', 'keel_dbscan_ignore',
+		'keel_woo_endpoint_flushed', 'keel_backup_job', 'keel_backup_queue', 'keel_remote_tokens', 'keel_admin_menu', 'keel_admin_menu_seen', 'keel_admin_dashboard_seen', 'keel_gdrive_folder', 'keel_news_feed', 'keel_own_addresses', 'keel_folder_tidy', 'keel_browser_cache_heal',
 		),
 		array(
 		'_keel_seo_', 'keel_2fa_', 'keel_2fa_app_', 'keel_2fa_codes_', 'keel_backup_download_',

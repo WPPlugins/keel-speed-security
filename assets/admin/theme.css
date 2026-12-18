@@ -449,4 +449,6 @@ body.st-ui .st-check__link:hover { border-color: var(--c-s); }
 body.st-ui .st-btn--ghost { border-color: transparent; background: transparent; color: var(--st-muted) !important; }
 body.st-ui .st-btn--ghost:hover { background: var(--st-bg-soft); color: var(--st-text) !important; }
 .st-area--empty { display: flex; align-items: center; gap: 16px; min-height: 170px; }
+.st-area--empty .st-statcard__icon { flex: none; }
+.st-area--empty .st-statcard__icon svg { width: 24px; height: 24px; overflow: hidden; }
 .st-area--empty b { display: block; color: var(--st-text); font-size: 15px; }

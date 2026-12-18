@@ -430,6 +430,14 @@ function keel_admin_tools() {
 			spawn_cron();
 			return 'backup_started';
 		} ),
+		'keel_backup_email'       => array( 'tools', 'backups', function ( $post ) {
+			$file   = isset( $post['file'] ) ? keel_backup_clean_name( $post['file'] ) : '';
+			$result = keel_backup_email( $file );
+			if ( is_wp_error( $result ) ) {
+				return array( 'backup_email_failed', array( 'msg' => rawurlencode( $result->get_error_message() ) ) );
+			}
+			return 'link' === $result ? 'backup_emailed_link' : 'backup_emailed';
+		} ),
 		'keel_backup_delete'      => array( 'tools', 'backups', function ( $post ) {
 			$file = isset( $post['file'] ) ? keel_backup_clean_name( $post['file'] ) : '';
 			$list = keel_backups();
@@ -585,7 +593,17 @@ function keel_admin_notices() {
 		'links_started'    => array( 'ok', __( 'Link check started. It runs in the background, a batch every few minutes; come back later.', 'keel-speed-security' ) ),
 		'backup_started'   => array( 'ok', __( 'Backup started in the background. Reload this page in a minute or two.', 'keel-speed-security' ) ),
 		'backup_busy'      => array( 'warn', __( 'A backup is already running.', 'keel-speed-security' ) ),
-		'backup_restored'  => array( 'ok', __( 'Database restored. A backup of the database from just before was saved too.', 'keel-speed-security' ) ),
+		'backup_restored'  => array( 'ok', __( 'Restored. A backup of what was there just before was saved too.', 'keel-speed-security' ) ),
+		'backup_cancelled' => array( 'ok', __( 'Backup stopped. What it had made so far was removed.', 'keel-speed-security' ) ),
+		'keel_remote_ok'   => array( 'ok', __( '%m works: a test file was uploaded and removed.', 'keel-speed-security' ) ),
+		'keel_remote_failed' => array( 'bad', '%m' ),
+		'keel_remote_connected' => array( 'ok', __( '%m is connected. Backups are sent there from now on.', 'keel-speed-security' ) ),
+		'keel_remote_disconnected' => array( 'ok', __( 'Disconnected. Copies already sent stay where they are.', 'keel-speed-security' ) ),
+		'keel_remote_setup' => array( 'bad', __( 'Fill in the app\'s ID and secret below and save first.', 'keel-speed-security' ) ),
+		'installer_ready'  => array( 'ok', __( 'Installer ready: download it from the "Move to another server" card below. Its key is shown there for 30 minutes.', 'keel-speed-security' ) ),
+		'replace_invalid'  => array( 'bad', __( 'Fill in both: the text to find (at least 4 characters) and what to put instead.', 'keel-speed-security' ) ),
+		'replace_failed'   => array( 'bad', '%m' ),
+		'replace_done'     => array( 'ok', '%m' ),
 		'backup_restore_failed' => array( 'bad', '%m' ),
 		'backup_deleted'   => array( 'ok', __( 'Backup deleted.', 'keel-speed-security' ) ),
 		's3_ok'            => array( 'ok', __( 'Cloud storage works: a test file was uploaded and removed.', 'keel-speed-security' ) ),
@@ -653,6 +671,9 @@ function keel_admin_notices() {
 		'software_deleted'     => array( 'ok', __( 'Deleted. Its files were removed from the server.', 'keel-speed-security' ) ),
 		'software_failed'      => array( 'bad', __( 'That did not work. The reason is shown above the list.', 'keel-speed-security' ) ),
 		'backup_keep'          => array( 'ok', __( 'Saved. Backups marked "Kept" are never removed automatically.', 'keel-speed-security' ) ),
+		'backup_emailed'       => array( 'ok', __( 'Backup emailed with the file attached.', 'keel-speed-security' ) ),
+		'backup_emailed_link'  => array( 'ok', __( 'Backup emailed as a download link (too big to attach). The link works for 30 days and the backup is kept until then.', 'keel-speed-security' ) ),
+		'backup_email_failed'  => array( 'bad', '%m' ),
 		'tour_dismissed'       => array( 'ok', __( 'Got it. The tour stays available in Setup.', 'keel-speed-security' ) ),
 		'google_disconnected'  => array( 'ok', __( 'Disconnected from Google and the permission was revoked.', 'keel-speed-security' ) ),
 		'google_error'         => array( 'bad', '%m' ),
@@ -1060,6 +1081,15 @@ function keel_admin_field( $key, $field ) {
 					break;
 
 				case 'select':
+					// Long lists (hours, many choices) as a dropdown; short ones as buttons.
+					if ( count( $field['options'] ) > 6 ) {
+						echo '<select class="st-input st-input--select" id="' . esc_attr( $id ) . '" name="' . esc_attr( $name ) . '">';
+						foreach ( $field['options'] as $option => $label ) {
+							printf( '<option value="%1$s" %2$s>%3$s</option>', esc_attr( $option ), selected( (string) $value, (string) $option, false ), esc_html( $label ) );
+						}
+						echo '</select>';
+						break;
+					}
 					echo '<div class="st-segment" role="radiogroup">';
 					foreach ( $field['options'] as $option => $label ) {
 						printf(
@@ -2501,7 +2531,7 @@ function keel_admin_log_rows( $channel, $rows, $compact = false ) {
 							<td><?php echo esc_html( $row->username ?: '-' ); ?><br><?php echo wp_kses( $ip( $row ), keel_allowed_html() ); ?></td>
 							<td><?php echo wp_kses( $when( $row ), keel_allowed_html() ); ?></td>
 						<?php elseif ( 'email' === $channel ) : ?>
-							<td><span class="st-issue st-issue--<?php echo esc_attr( $label[0] ); ?>"><?php echo esc_html( $label[1] ); ?></span><br><span class="st-muted"><?php echo esc_html( strtoupper( (string) ( $row->extra['via'] ?? '' ) ) ); ?></span></td>
+							<td><span class="st-issue st-issue--<?php echo esc_attr( $label[0] ); ?>"><?php echo esc_html( $label[1] ); ?></span><br><span class="st-muted"><?php echo esc_html( strtoupper( (string) ( $row->extra['via'] ?? '' ) ) . ( empty( $row->extra['backup'] ) ? '' : ' · ' . __( 'backup', 'keel-speed-security' ) ) ); ?></span><?php echo ( ! empty( $row->extra['opens'] ) || ! empty( $row->extra['clicks'] ) ) && function_exists( 'keel_mail_track_summary' ) ? '<br><span class="st-muted">' . esc_html( keel_mail_track_summary( $row->extra ) ) . '</span>' : ''; ?></td>
 							<td><?php echo esc_html( $row->extra['to'] ?? '' ); ?></td>
 							<td><?php echo esc_html( $row->message ); ?><?php echo ! empty( $row->extra['error'] ) ? '<br><span class="st-muted">' . esc_html( $row->extra['error'] ) . '</span>' : ''; ?></td>
 							<td><?php echo wp_kses( $when( $row ), keel_allowed_html() ); ?></td>
@@ -2764,6 +2794,8 @@ function keel_panel_email() {
 	}
 	keel_admin_card_close();
 
+	keel_mail_dns_card();
+
 
 	if ( keel_setting( 'email_log' ) ) {
 		keel_admin_log_browser( 'email', array( 'tools', 'email' ), 'keel_email_log_clear' );
@@ -2774,6 +2806,7 @@ function keel_panel_redirects() {
 	$redirects = keel_redirects();
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- prefill only.
 	$prefill = isset( $_GET['from'] ) ? sanitize_text_field( wp_unslash( $_GET['from'] ) ) : '';
+	$prefill_to = isset( $_GET['to'] ) ? sanitize_text_field( wp_unslash( $_GET['to'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- prefill only.
 
 	keel_admin_card_open( __( 'Add a redirect', 'keel-speed-security' ), 'shuffle', __( 'Use addresses without the domain, like /old-page. End both with * to move a whole section: /blog/* to /news/*.', 'keel-speed-security' ) );
 	?>
@@ -2781,7 +2814,7 @@ function keel_panel_redirects() {
 		<input type="hidden" name="action" value="keel_redirect_add">
 		<?php wp_nonce_field( 'keel_redirect_add' ); ?>
 		<label><span><?php esc_html_e( 'Old address', 'keel-speed-security' ); ?></span><input type="text" class="st-input" name="from" value="<?php echo esc_attr( $prefill ); ?>" placeholder="/old-page" required></label>
-		<label><span><?php esc_html_e( 'New address', 'keel-speed-security' ); ?></span><input type="text" class="st-input" name="to" placeholder="/new-page or https://..." required></label>
+		<label><span><?php esc_html_e( 'New address', 'keel-speed-security' ); ?></span><input type="text" class="st-input" name="to" value="<?php echo esc_attr( $prefill_to ); ?>" placeholder="/new-page or https://..." required></label>
 		<label><span><?php esc_html_e( 'Type', 'keel-speed-security' ); ?></span>
 			<select class="st-input" name="code">
 				<option value="301"><?php esc_html_e( 'Permanent (301)', 'keel-speed-security' ); ?></option>
@@ -2792,6 +2825,8 @@ function keel_panel_redirects() {
 	</form>
 	<?php
 	keel_admin_card_close();
+
+	keel_redirect_problems_card();
 
 	keel_admin_card_open( __( 'Redirects', 'keel-speed-security' ), 'shuffle', sprintf( /* translators: %d: count */ _n( '%d redirect', '%d redirects', count( $redirects ), 'keel-speed-security' ), count( $redirects ) ) );
 	if ( ! $redirects ) {
@@ -3268,55 +3303,228 @@ function keel_panel_forms() {
 function keel_panel_backups() {
 	$list    = keel_backups();
 	$running = get_transient( 'keel_backup_running' );
-	$last    = (array) get_option( 'keel_backup_last', array() );
-	$buttons = keel_admin_tool_button_html( 'keel_backup_now', __( 'Back up database now', 'keel-speed-security' ), 'small primary', 'database', array( 'kind' => 'db' ) )
-		;
+	$pro     = false;
+	$kinds = array(
+		'full'    => __( 'Full site (everything)', 'keel-speed-security' ),
+		'db'      => __( 'Database', 'keel-speed-security' ),
+		'files'   => __( 'Files (wp-content)', 'keel-speed-security' ),
+		'plugins' => __( 'Plugins', 'keel-speed-security' ),
+		'themes'  => __( 'Themes', 'keel-speed-security' ),
+		'uploads' => __( 'Uploads (media)', 'keel-speed-security' ),
+		'incr'    => __( 'Incremental (changed files)', 'keel-speed-security' ),
+	);
+	ob_start();
+	?>
+	<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="st-backup__make">
+		<?php if ( keel_network_mode() ) : ?>
+			<input type="hidden" name="_keel_network" value="1">
+		<?php endif; ?>
+		<input type="hidden" name="action" value="keel_backup_now">
+		<?php wp_nonce_field( 'keel_backup_now' ); ?>
+		<label class="screen-reader-text" for="st-backup-kind"><?php esc_html_e( 'What to back up', 'keel-speed-security' ); ?></label>
+		<select name="kind" id="st-backup-kind">
+			<?php foreach ( $kinds as $key => $name ) : ?>
+				<option value="<?php echo esc_attr( $key ); ?>" <?php selected( $pro ? 'full' : 'db', $key ); ?> <?php disabled( ! $pro && 'db' !== $key ); ?>><?php echo esc_html( $name . ( ! $pro && 'db' !== $key ? ' (Pro)' : '' ) ); ?></option>
+			<?php endforeach; ?>
+		</select>
+		<button type="submit" class="st-btn st-btn--small st-btn--primary"><?php echo wp_kses( keel_icon( 'hard-drive', 16 ), keel_allowed_html() ); ?><span><?php esc_html_e( 'Create backup', 'keel-speed-security' ); ?></span></button>
+	</form>
+	<?php
+	$buttons = (string) ob_get_clean();
+	$buttons .= $list ? '<button type="button" class="st-btn st-btn--small" data-keel-step="keel_backup_health_step" data-keel-log="st-health-log">' . keel_icon( 'check-circle', 16 ) . '<span>' . esc_html__( 'Check backups', 'keel-speed-security' ) . '</span></button>' : '';
 	$text = isset( $text ) ? $text : __( 'Keel backs up the database when you press the button.', 'keel-speed-security' );
 	keel_admin_card_open( __( 'Backups', 'keel-speed-security' ), 'hard-drive', $text, $buttons );
-	if ( $running ) {
+	echo '<ol class="st-log" id="st-health-log" hidden></ol>';
+	$job = null;
+	if ( $running && ! $job ) {
 		keel_admin_notice( 'info', __( 'A backup is running in the background. Reload this page in a minute.', 'keel-speed-security' ) );
 	}
 	if ( ! $list ) {
 		echo wp_kses( '<p class="st-empty">' . keel_icon( 'info', 18 ) . esc_html__( 'No backups yet.', 'keel-speed-security' ) . '</p>', keel_allowed_html() );
-	} else {
-		?>
-		<div class="st-table-wrap">
-			<table class="st-table">
-				<thead><tr><th><?php esc_html_e( 'Backup', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Made', 'keel-speed-security' ); ?></th><th class="num"><?php esc_html_e( 'Size', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Cloud copy', 'keel-speed-security' ); ?></th><th></th></tr></thead>
-				<tbody>
-					<?php foreach ( $list as $item ) : ?>
-						<tr>
-							<td><strong><?php echo esc_html( keel_backup_kind_label( $item['kind'] ) ); ?></strong> <?php echo wp_kses( ! empty( $item['keep'] ) ? '<span class="st-keep">' . keel_icon( 'lock', 11 ) . esc_html__( 'Kept', 'keel-speed-security' ) . '</span>' : '', keel_allowed_html() ); ?><br><span class="st-muted"><?php echo esc_html( str_replace( '-', ' ', (string) $item['label'] ) ); ?></span></td>
-							<td><?php echo esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $item['time'] ) ); ?><br><span class="st-muted"><?php echo esc_html( sprintf( /* translators: %s: time */ __( '%s ago', 'keel-speed-security' ), human_time_diff( (int) $item['time'] ) ) ); ?></span></td>
-							<td class="num"><?php echo esc_html( size_format( (int) $item['size'] ) ); ?></td>
+		keel_admin_card_close();
+		return;
+	}
+
+	// Tabs: one per kind that has backups.
+	$tabs = array(
+		'all'     => __( 'All', 'keel-speed-security' ),
+		'full'    => __( 'Full site', 'keel-speed-security' ),
+		'db'      => __( 'Database', 'keel-speed-security' ),
+		'files'   => __( 'Files', 'keel-speed-security' ),
+		'plugins' => __( 'Plugins', 'keel-speed-security' ),
+		'themes'  => __( 'Themes', 'keel-speed-security' ),
+		'uploads' => __( 'Uploads', 'keel-speed-security' ),
+		'updates' => __( 'Before updates', 'keel-speed-security' ),
+	);
+	$tab_of = function ( $item ) {
+		return in_array( $item['kind'], array( 'plugin', 'theme' ), true ) ? 'updates' : $item['kind'];
+	};
+	$counts = array_fill_keys( array_keys( $tabs ), 0 );
+	foreach ( $list as $item ) {
+		$counts['all']++;
+		$key = $tab_of( $item );
+		if ( isset( $counts[ $key ] ) ) {
+			$counts[ $key ]++;
+		}
+	}
+	$view = isset( $_GET['bview'] ) ? sanitize_key( wp_unslash( $_GET['bview'] ) ) : 'all'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- which tab to show.
+	$view = isset( $tabs[ $view ] ) && $counts[ $view ] ? $view : 'all';
+	echo '<div class="st-backup__tabs" id="st-backups" role="tablist">';
+	foreach ( $tabs as $key => $name ) {
+		if ( 'all' !== $key && ! $counts[ $key ] ) {
+			continue;
+		}
+		echo '<a role="tab" class="st-segtab' . ( $key === $view ? ' is-active' : '' ) . '" aria-selected="' . ( $key === $view ? 'true' : 'false' ) . '" href="' . esc_url( keel_admin_url( 'tools', 'backups', 'all' === $key ? array() : array( 'bview' => $key ) ) . '#st-backups' ) . '">' . esc_html( $name ) . '<span class="st-segtab__n">' . esc_html( number_format_i18n( $counts[ $key ] ) ) . '</span></a>';
+	}
+	echo '</div>';
+
+	$cloud = (bool) array_filter( wp_list_pluck( $list, 'remote' ) );
+	$confirm = array(
+		'db'      => __( 'Replace the whole database with this backup? Everything changed since then (orders, posts, users, settings) is lost. A backup of the current database is made first.', 'keel-speed-security' ),
+		'full'    => __( 'Put the whole site back as it was in this backup: every file and the database? Everything changed since then is lost (files added since stay). wp-config.php and Keel itself are left as they are. A full backup of the current site is made first.', 'keel-speed-security' ),
+		'files'   => __( 'Write the files from this backup over the current ones? Files added since stay. wp-config.php and Keel itself are left as they are. A files backup is made first.', 'keel-speed-security' ),
+		'plugins' => __( 'Put every plugin back as it was in this backup? Plugins added since stay. Keel itself is left as it is. A plugins backup is made first.', 'keel-speed-security' ),
+		'themes'  => __( 'Put every theme back as it was in this backup? A themes backup is made first.', 'keel-speed-security' ),
+		'uploads' => __( 'Put the uploaded files back as they were in this backup? Files added since stay. An uploads backup is made first.', 'keel-speed-security' ),
+		'plugin'  => __( 'Undo the update: put this plugin back as it was? A copy of the current version is made first.', 'keel-speed-security' ),
+		'theme'   => __( 'Undo the update: put this theme back as it was? A copy of the current version is made first.', 'keel-speed-security' ),
+		'incr'    => __( 'Put the whole site back as it was at this backup: every file and the database? Keel uses each earlier backup of its run. Everything changed since then is lost (files added since stay). wp-config.php and Keel itself are left as they are. A full backup of the current site is made first.', 'keel-speed-security' ),
+	);
+	?>
+	<div class="st-table-wrap">
+		<table class="st-table st-backup">
+			<thead><tr><th><?php esc_html_e( 'Backup', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Made', 'keel-speed-security' ); ?></th><th class="num"><?php esc_html_e( 'Size', 'keel-speed-security' ); ?></th><th><?php esc_html_e( 'Emailed', 'keel-speed-security' ); ?></th><?php if ( $cloud ) : ?><th><?php esc_html_e( 'Cloud copy', 'keel-speed-security' ); ?></th><?php endif; ?><th></th></tr></thead>
+			<tbody>
+				<?php foreach ( $list as $item ) : ?>
+					<?php
+					if ( 'all' !== $view && $tab_of( $item ) !== $view ) {
+						continue;
+					}
+					$link_live = (int) ( $item['link_until'] ?? 0 ) > time();
+					?>
+					<tr>
+						<td><strong><?php echo esc_html( keel_backup_kind_label( $item['kind'] ) ); ?></strong> <?php echo wp_kses( ! empty( $item['keep'] ) ? '<span class="st-keep">' . keel_icon( 'lock', 11 ) . esc_html__( 'Kept', 'keel-speed-security' ) . '</span>' : '', keel_allowed_html() ); ?><br><span class="st-muted"><?php echo esc_html( keel_backup_row_note( $item ) ); ?></span></td>
+						<td><?php echo esc_html( wp_date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), (int) $item['time'] ) ); ?><br><span class="st-muted"><?php echo esc_html( sprintf( /* translators: %s: time */ __( '%s ago', 'keel-speed-security' ), human_time_diff( (int) $item['time'] ) ) ); ?></span></td>
+						<td class="num"><?php echo esc_html( size_format( (int) $item['size'] ) ); ?><?php echo wp_kses( keel_backup_health_pill( $item ), keel_allowed_html() ); ?></td>
+						<td class="st-backup__mail">
+							<?php if ( ! empty( $item['emailed'] ) ) : ?>
+								<span class="st-backup__sent"><?php echo wp_kses( keel_icon( 'check-circle', 16 ), keel_allowed_html() ); ?><?php esc_html_e( 'Sent', 'keel-speed-security' ); ?></span><br>
+								<span class="st-muted">
+									<?php
+									echo esc_html( wp_date( 'j M, H:i', (int) $item['emailed'] ) . ' · ' );
+									if ( 'link' === ( $item['emailed_how'] ?? '' ) ) {
+										/* translators: %s: date */
+										echo esc_html( $link_live ? sprintf( __( 'link until %s', 'keel-speed-security' ), wp_date( 'j M', (int) $item['link_until'] ) ) : __( 'link expired', 'keel-speed-security' ) );
+									} else {
+										esc_html_e( 'attached', 'keel-speed-security' );
+									}
+									?>
+								</span>
+							<?php else : ?>
+								<span class="st-backup__unsent" title="<?php esc_attr_e( 'Not emailed', 'keel-speed-security' ); ?>"><?php echo wp_kses( keel_icon( 'circle', 16 ), keel_allowed_html() ); ?><span class="st-muted"><?php esc_html_e( 'Not sent', 'keel-speed-security' ); ?></span></span>
+							<?php endif; ?>
+						</td>
+						<?php if ( $cloud ) : ?>
 							<td>
 								<?php
-								if ( '' === (string) $item['remote'] ) {
-									echo '<span class="st-muted">-</span>';
-								} elseif ( 0 === strpos( (string) $item['remote'], 'error' ) ) {
-									echo wp_kses( keel_admin_pill( 'bad', __( 'Failed', 'keel-speed-security' ) ) . '<br><span class="st-muted">' . esc_html( substr( (string) $item['remote'], 7 ) ) . '</span>', keel_allowed_html() );
-								} else {
-									echo wp_kses( keel_admin_pill( 'ok', __( 'Uploaded', 'keel-speed-security' ) ), keel_allowed_html() );
-								}
+								echo wp_kses( keel_backup_cloud_pills( $item ), keel_allowed_html() );
 								?>
 							</td>
-							<td class="num st-backup__actions">
-								<a class="st-btn st-btn--small" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=keel_backup_download&file=' . rawurlencode( $item['file'] ) ), 'keel_backup_download_' . $item['file'] ) ); ?>"><?php esc_html_e( 'Download', 'keel-speed-security' ); ?></a>
+						<?php endif; ?>
+						<td class="st-backup__actions">
+							<div class="st-backup__btns">
+								<?php $parts = keel_backup_item_files( $item ); ?>
+								<?php foreach ( $parts as $n => $part ) : ?>
+									<a class="st-btn st-btn--small" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=keel_backup_download&file=' . rawurlencode( $part ) ), 'keel_backup_download_' . $part ) ); ?>"><?php echo wp_kses( keel_icon( 'download', 16 ), keel_allowed_html() ); ?><span><?php echo esc_html( count( $parts ) > 1 ? sprintf( /* translators: %d: part */ __( 'Part %d', 'keel-speed-security' ), $n + 1 ) : __( 'Download', 'keel-speed-security' ) ); ?></span></a>
+								<?php endforeach; ?>
+								<?php keel_admin_tool_button( 'keel_backup_email', empty( $item['emailed'] ) ? __( 'Email', 'keel-speed-security' ) : __( 'Email again', 'keel-speed-security' ), 'small', 'mail', array( 'file' => $item['file'] ) ); ?>
 								<?php keel_admin_tool_button( 'keel_backup_keep', empty( $item['keep'] ) ? __( 'Keep forever', 'keel-speed-security' ) : __( 'Stop keeping', 'keel-speed-security' ), 'small', 'lock', array( 'file' => $item['file'] ) ); ?>
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="st-inline-form" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( __( 'Delete this backup (also from cloud storage)?', 'keel-speed-security' ) ) ); ?>)">
-									<input type="hidden" name="action" value="keel_backup_delete">
-									<input type="hidden" name="file" value="<?php echo esc_attr( $item['file'] ); ?>">
-									<?php wp_nonce_field( 'keel_backup_delete' ); ?>
-									<button type="submit" class="st-btn st-btn--small st-btn--danger"><?php esc_html_e( 'Delete', 'keel-speed-security' ); ?></button>
-								</form>
-							</td>
-						</tr>
-					<?php endforeach; ?>
-				</tbody>
-			</table>
-		</div>
-		<p class="st-muted"><?php esc_html_e( 'To put files back: download the zip and upload its folders over the old ones (by FTP or your host\'s file manager). A plugin or theme zip "before update" can also be uploaded in Plugins > Add New > Upload to undo an update.', 'keel-speed-security' ); ?></p>
-		<?php
-	}
+								<?php keel_admin_tool_button( 'keel_backup_delete', __( 'Delete', 'keel-speed-security' ), 'small danger', '', array( 'file' => $item['file'] ), __( 'Delete this backup (also from cloud storage)?', 'keel-speed-security' ) ); ?>
+							</div>
+						</td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+	</div>
+	<p class="st-muted"><?php esc_html_e( 'Restore writes the backup over the current files (files added since stay) and makes a backup of the current state first. Without Keel Pro: download the zip and upload its folders over the old ones by FTP or your host\'s file manager.', 'keel-speed-security' ); ?></p>
+	<?php
 	keel_admin_card_close();
 }
+
+/**
+ * The small grey line under a backup's kind.
+ *
+ * @param array $item Backup.
+ * @return string
+ */
+function keel_backup_row_note( $item ) {
+	$bits = array( str_replace( '-', ' ', (string) $item['label'] ) );
+	if ( 'incr' === $item['kind'] ) {
+		/* translators: %s: count */
+		$bits[] = '' === (string) ( $item['prev'] ?? '' ) ? __( 'start of a run', 'keel-speed-security' ) : sprintf( _n( '%s changed file', '%s changed files', (int) ( $item['changed'] ?? 0 ), 'keel-speed-security' ), number_format_i18n( (int) ( $item['changed'] ?? 0 ) ) );
+	}
+	if ( ! empty( $item['parts'] ) ) {
+		/* translators: %d: parts */
+		$bits[] = sprintf( __( '%d parts', 'keel-speed-security' ), count( (array) $item['parts'] ) );
+	}
+	if ( ! empty( $item['encrypted'] ) ) {
+		$bits[] = __( 'encrypted', 'keel-speed-security' );
+	}
+	if ( ! empty( $item['origin'] ) ) {
+		/* translators: %s: address */
+		$bits[] = sprintf( __( 'from %s', 'keel-speed-security' ), (string) wp_parse_url( (string) $item['origin'], PHP_URL_HOST ) );
+	}
+	if ( ! empty( $item['skipped'] ) ) {
+		/* translators: %d: files */
+		$bits[] = sprintf( _n( '%d file could not be read', '%d files could not be read', (int) $item['skipped'], 'keel-speed-security' ), (int) $item['skipped'] );
+	}
+	return implode( ' · ', $bits );
+}
+
+/**
+ * The result of the last health check, under the size.
+ *
+ * @param array $item Backup.
+ * @return string HTML.
+ */
+function keel_backup_health_pill( $item ) {
+	if ( empty( $item['health'] ) ) {
+		return '';
+	}
+	list( $when, $state, $why ) = array_pad( (array) $item['health'], 3, '' );
+	$text = array(
+		'ok'      => __( 'Checked', 'keel-speed-security' ),
+		'bad'     => __( 'Damaged', 'keel-speed-security' ),
+		'unknown' => __( 'Not checked', 'keel-speed-security' ),
+	);
+	/* translators: %s: time */
+	$title = sprintf( __( '%s ago', 'keel-speed-security' ), human_time_diff( (int) $when ) ) . ( $why ? ': ' . $why : '' );
+	return '<br><span title="' . esc_attr( $title ) . '">' . keel_admin_pill( 'ok' === $state ? 'ok' : ( 'bad' === $state ? 'bad' : 'off' ), $text[ $state ] ?? $state ) . '</span>';
+}
+
+/**
+ * One pill per cloud destination a backup went to.
+ *
+ * @param array $item Backup.
+ * @return string HTML.
+ */
+function keel_backup_cloud_pills( $item ) {
+	$remotes = (array) ( $item['remotes'] ?? array() );
+	if ( ! $remotes && '' !== (string) $item['remote'] ) {
+		$remotes = array( 's3' => 0 === strpos( (string) $item['remote'], 'error' ) ? (string) $item['remote'] : 'ok' );
+	}
+	if ( ! $remotes ) {
+		return '<span class="st-muted">-</span>';
+	}
+	$names = function_exists( 'keel_remote_all' ) ? keel_remote_all() : array( 's3' => 'S3' );
+	$out   = array();
+	foreach ( $remotes as $t => $state ) {
+		$name  = $names[ $t ] ?? $t;
+		$out[] = 'ok' === $state
+			? keel_admin_pill( 'ok', $name )
+			: '<span title="' . esc_attr( substr( (string) $state, 7 ) ) . '">' . keel_admin_pill( 'bad', $name ) . '</span>';
+	}
+	return implode( ' ', $out );
+}
+

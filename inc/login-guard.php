@@ -27,7 +27,7 @@ function keel_strong_login_required( $user ) {
 	}
 	// Never demand something the user cannot set up (no https for passkeys, and no app in the free plugin).
 	$passkey = function_exists( 'keel_passkeys_allowed' ) && keel_passkeys_allowed( $user );
-	$app     = keel_is_pro() && function_exists( 'keel_2fa_user_enabled' );
+	$app     = function_exists( 'keel_is_pro' ) && keel_is_pro() && function_exists( 'keel_2fa_user_enabled' );
 	return $passkey || $app;
 }
 

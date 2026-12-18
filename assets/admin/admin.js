@@ -669,6 +669,151 @@
         });
     })();
 
+    /* Step buttons: run a server task one item at a time (data-keel-step = AJAX action). */
+    (function () {
+        var buttons = document.querySelectorAll('[data-keel-step]');
+        if (!buttons.length) {
+            return;
+        }
+        function post(action, data) {
+            var body = new FormData();
+            body.append('action', action);
+            body.append('nonce', cfg.nonce);
+            Object.keys(data || {}).forEach(function (key) { body.append(key, data[key]); });
+            return fetch(cfg.ajax, { method: 'POST', body: body, credentials: 'same-origin' })
+                .then(function (r) { return r.json(); })
+                .then(function (json) {
+                    if (!json || !json.success) {
+                        throw new Error((json && json.data && json.data.message) || 'Request failed');
+                    }
+                    return json.data;
+                });
+        }
+        buttons.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                if (btn.getAttribute('data-confirm') && !window.confirm(btn.getAttribute('data-confirm'))) {
+                    return;
+                }
+                var log = document.getElementById(btn.getAttribute('data-keel-log'));
+                var label = btn.querySelector('span') || btn;
+                var text = label.textContent;
+                var after = 0;
+                var count = 0;
+                var stop = false;
+                var stopBtn = document.createElement('button');
+                stopBtn.type = 'button';
+                stopBtn.className = 'st-btn';
+                stopBtn.textContent = t.stop || 'Stop';
+                stopBtn.addEventListener('click', function () { stop = true; });
+                btn.after(stopBtn);
+                btn.disabled = true;
+                if (log) { log.hidden = false; log.innerHTML = ''; }
+                function add(line, cls) {
+                    if (!log || !line) { return; }
+                    var li = document.createElement('li');
+                    li.textContent = line;
+                    if (cls) { li.className = cls; }
+                    log.appendChild(li);
+                    log.scrollTop = log.scrollHeight;
+                }
+                function end(line, cls) {
+                    add(line, cls);
+                    label.textContent = text;
+                    stopBtn.remove();
+                    btn.disabled = false;
+                }
+                (function step() {
+                    if (stop) {
+                        end(t.stopped || 'Stopped.', 'is-skip');
+                        return;
+                    }
+                    var data = { after: after };
+                    if (btn.getAttribute('data-keel-fields')) {
+                        document.querySelectorAll(btn.getAttribute('data-keel-fields')).forEach(function (el) {
+                            if (!el.name || ((el.type === 'checkbox' || el.type === 'radio') && !el.checked)) {
+                                return;
+                            }
+                            data[el.name] = el.value;
+                        });
+                    }
+                    post(btn.getAttribute('data-keel-step'), data).then(function (d) {
+                        (d.lines || (d.line ? [d.line] : [])).forEach(function (line) { add(line, d.cls); });
+                        Object.keys(d.stats || {}).forEach(function (key) {
+                            document.querySelectorAll('[data-step-stat="' + key + '"]').forEach(function (el) {
+                                el.textContent = d.stats[key];
+                            });
+                        });
+                        if (d.done) {
+                            end(d.end || t.done || 'Finished.', 'is-ok');
+                            if (d.reload) { window.location.reload(); }
+                            return;
+                        }
+                        after = d.after;
+                        count += d.count || 1;
+                        label.textContent = text + ' (' + count + (d.total ? ' / ' + d.total : '') + ')';
+                        step();
+                    }).catch(function (err) {
+                        end((t.error || 'Error:') + ' ' + err.message, 'is-err');
+                    });
+                })();
+            });
+        });
+        // A running backup keeps going while its page is open.
+        document.querySelectorAll('[data-keel-autostart]').forEach(function (btn) { btn.click(); });
+    })();
+
+    /* Backup upload: sent in 2 MB pieces, so PHP's upload limit doesn't matter. */
+    (function () {
+        var form = document.querySelector('[data-keel-upload]');
+        if (!form) {
+            return;
+        }
+        var status = form.querySelector('[data-upload-status]');
+        var button = form.querySelector('button');
+        form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var input = form.querySelector('input[type=file]');
+            var file = input.files && input.files[0];
+            if (!file) {
+                return;
+            }
+            var size = 2 * 1024 * 1024;
+            var total = Math.max(1, Math.ceil(file.size / size));
+            var index = 0;
+            var token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+            button.disabled = true;
+            (function next() {
+                var body = new FormData();
+                body.append('action', 'keel_backup_upload');
+                body.append('nonce', cfg.nonce);
+                body.append('name', file.name);
+                body.append('index', index);
+                body.append('total', total);
+                body.append('token', token);
+                body.append('chunk', file.slice(index * size, (index + 1) * size), 'chunk');
+                fetch(cfg.ajax, { method: 'POST', body: body, credentials: 'same-origin' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (json) {
+                        if (!json || !json.success) {
+                            throw new Error((json && json.data && json.data.message) || 'Upload failed');
+                        }
+                        index++;
+                        if (json.data.done) {
+                            status.textContent = json.data.message;
+                            window.location.reload();
+                            return;
+                        }
+                        status.textContent = Math.round(index / total * 100) + '%';
+                        next();
+                    })
+                    .catch(function (err) {
+                        status.textContent = err.message;
+                        button.disabled = false;
+                    });
+            })();
+        });
+    })();
+
     /* Folder picker: a tree of checkboxes that edits a skip list. */
     (function () {
         var pickers = document.querySelectorAll('[data-picker]');

@@ -57,7 +57,12 @@ function keel_mail_plugin() {
 function keel_mail_sender() {
 	$mode = keel_mail_mode();
 	if ( 'php' !== $mode ) {
-		return array( $mode, 'google' === $mode ? 'Google' : 'SMTP' );
+		$names = array(
+			'google' => 'Google',
+			'smtp'   => 'SMTP',
+			'api'    => function_exists( 'keel_mail_api_name' ) ? keel_mail_api_name() : 'API',
+		);
+		return array( $mode, $names[ $mode ] ?? 'SMTP' );
 	}
 	$plugin = keel_mail_plugin();
 	$core   = wp_normalize_path( keel_wp_dir() . 'wp-includes/' );
@@ -193,6 +198,12 @@ if ( keel_setting( 'email_log' ) ) {
 			list( $type, $name )                     = keel_mail_sender();
 			$GLOBALS['keel_email_log_extra']         = (array) ( $GLOBALS['keel_email_log_extra'] ?? array() );
 			$GLOBALS['keel_email_log_extra']['via'] = 'other' === $type ? $name : $type;
+			if ( ! empty( $GLOBALS['keel_mail_backup_used'] ) ) {
+				list( $backup, $why )                       = $GLOBALS['keel_mail_backup_used'];
+				$GLOBALS['keel_email_log_extra']['via']    = $backup;
+				$GLOBALS['keel_email_log_extra']['backup'] = sanitize_text_field( $why );
+				$GLOBALS['keel_mail_backup_used']          = null;
+			}
 			$keel_mark_email( 'sent' );
 		}
 	);
@@ -321,6 +332,12 @@ add_action(
 					<dt><?php esc_html_e( 'To', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( (string) ( $extra['to'] ?? '' ) ); ?></dd>
 					<dt><?php esc_html_e( 'Sent', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( wp_date( 'Y-m-d H:i:s', (int) $log->created ) ); ?> · <?php echo esc_html( strtoupper( (string) ( $extra['via'] ?? '' ) ) ); ?></dd>
 					<dt><?php esc_html_e( 'Result', 'keel-speed-security' ); ?></dt><dd><span class="pill <?php echo esc_attr( 'error' === $label[0] ? 'bad' : $label[0] ); ?>"><?php echo esc_html( $label[1] ); ?></span> <?php echo esc_html( (string) ( $extra['error'] ?? '' ) ); ?></dd>
+					<?php if ( ! empty( $extra['backup'] ) ) : ?>
+						<dt><?php esc_html_e( 'Backup', 'keel-speed-security' ); ?></dt><dd><?php /* translators: %s: error */ echo esc_html( sprintf( __( 'Sent by the backup connection. The first try failed: %s', 'keel-speed-security' ), $extra['backup'] ) ); ?></dd>
+					<?php endif; ?>
+					<?php if ( ! empty( $extra['opens'] ) || ! empty( $extra['clicks'] ) ) : ?>
+						<dt><?php esc_html_e( 'Opened', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( function_exists( 'keel_mail_track_summary' ) ? keel_mail_track_summary( $extra, true ) : '' ); ?></dd>
+					<?php endif; ?>
 					<?php if ( $mail && $mail->attachments ) : ?>
 						<dt><?php esc_html_e( 'Attachments', 'keel-speed-security' ); ?></dt><dd><?php echo esc_html( str_replace( "\n", ', ', (string) $mail->attachments ) ); ?></dd>
 					<?php endif; ?>

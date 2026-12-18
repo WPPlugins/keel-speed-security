@@ -129,6 +129,16 @@ function keel_image_url( $image, $size = 'full' ) {
 // Secrets.
 
 /**
+ * Lowercase that works without the mbstring extension.
+ *
+ * @param string $text Text.
+ * @return string
+ */
+function keel_lower( $text ) {
+	return function_exists( 'mb_strtolower' ) ? mb_strtolower( (string) $text, 'UTF-8' ) : strtolower( (string) $text );
+}
+
+/**
  * Encrypt a secret for storage (AES-256 with the site's AUTH salt).
  *
  * @param string $plain Plain text.

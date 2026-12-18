@@ -3,7 +3,7 @@
  * Plugin Name:       Keel Speed & Security
  * Plugin URI:        https://keelwp.com/download/
  * Description:       Speed, caching, SEO, security, firewall, monitoring, backups and everyday site tools in one place, with a visual settings page where every option is explained. Made by WP to Headless.
- * Version:           1.2.12
+ * Version:           1.2.13
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Author:            WpToHeadless
@@ -50,7 +50,7 @@ if ( defined( 'KEEL_FILE' ) || function_exists( 'mp_setting' ) ) {
 }
 unset( $keel_active );
 
-define( 'KEEL_VERSION', '1.2.12' );
+define( 'KEEL_VERSION', '1.2.13' );
 define( 'KEEL_EDITION', $keel_edition );
 define( 'KEEL_EDITION_RANK', $keel_rank );
 define( 'KEEL_FILE', __FILE__ );
@@ -95,7 +95,9 @@ $keel_modules = array(
 	'page-cache', // Page cache + clear-all caches.
 	'boost', // Main image first + delayed third-party scripts.
 	'db-cleanup', // Database cleanup.
-	'speed-tweaks', // Heartbeat, revisions, upload resizing, hover prefetch.
+	'speed-tweaks', // Heartbeat, revisions, autosave, cart fragments, upload resizing, hover prefetch.
+	'cdn', // Static files from a CDN address.
+	'media-tools', // Replace file, regenerate thumbnails, missing alt text.
 	'security', // Hardening, security log, "admin" username warning.
 	'alerts', // New-device and new-administrator emails.
 	'digest', // Warnings collected into one email a day.
@@ -111,6 +113,7 @@ $keel_modules = array(
 	'file-scan', // Malware scan (files.
 	'watchdog', // PHP fatal error and failing email alerts.
 	'backups', // Database and file backups, before updates, S3 copy.
+	'backup-health', // Backup health checks and automatic rollback.
 	'software-check', // Outdated software + WPScan vulnerabilities.
 	'activity-log', // Who changed what in wp-admin.
 	'security-tools', // User ID 1, database prefix, salts, file permissions.
@@ -134,6 +137,15 @@ $keel_modules = array(
 	'scan-plus', // Closed plugins, spam blocklists, upload checks, daily quick check.
 	'alert-plus', // Hourly alert limit, stop links, summary top lists.
 	'diagnostics', // Diagnostics page and dashboard news.
+	'cron-manager', // Scheduled tasks: run, pause, delete.
+	'switch-user', // Switch to another user and back.
+	'update-rules', // Update rules per plugin, update window and log.
+	'robots-editor', // robots.txt editor with checks.
+	'mixed-content', // http:// files on HTTPS pages.
+	'htaccess-editor', // .htaccess editor that tests the site after saving.
+	'seo-import', // Import from Yoast, Rank Math, AIOSEO, SEOPress, Redirection.
+	'mail-dns', // SPF, DKIM and DMARC check.
+	'ai-off', // Turn off WordPress AI.
 	'admin-common', // Settings URLs + "Clear cache" toolbar button.
 );
 

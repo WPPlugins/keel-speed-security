@@ -801,7 +801,7 @@ function keel_telemetry_post( $kind, $payload, $timeout = 20, $answer = false ) 
 				'X-MP-Version'  => KEEL_VERSION,
 				// Where the hub can send signed update requests, and the key to sign them.
 				'X-MP-Url'      => home_url( '/' ),
-				'X-MP-Command'  => function_exists( 'keel_remote_enabled' ) && keel_remote_enabled() ? keel_remote_key() : 'off',
+				'X-MP-Command'  => function_exists( 'keel_remote_enabled' ) && function_exists( 'keel_remote_key' ) && keel_remote_enabled() ? keel_remote_key() : 'off',
 				// Multisite: which network, which site in it, and whether it is the main site.
 				'X-MP-Network'  => is_multisite() ? keel_network_info()['id'] . ':' . get_current_blog_id() . ':' . ( is_main_site() ? 1 : 0 ) : '',
 				// Alerts: type, severity and title readable without unpacking the body.

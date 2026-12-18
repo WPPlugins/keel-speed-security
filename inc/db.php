@@ -167,6 +167,9 @@ function keel_log_add( $channel, $type, $message, $username = '', $extra = array
 		array( '%s', '%s', '%d', '%s', '%s', '%s', '%s' )
 	);
 
+	if ( $ok ) {
+		do_action( 'keel_log_added', sanitize_key( $channel ), sanitize_key( $type ), (string) $message, (string) $username, (array) $extra );
+	}
 	return $ok ? (int) $wpdb->insert_id : 0;
 }
 

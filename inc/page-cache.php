@@ -254,6 +254,7 @@ function keel_page_cache_config() {
 		'maintenance'    => (bool) keel_setting( 'maintenance_enabled' ),
 		'charset'        => get_option( 'blog_charset' ) ?: 'UTF-8',
 		'headers'        => function_exists( 'keel_security_header_lines' ) ? keel_security_header_lines() : array(),
+		'mobile'         => (bool) keel_setting( 'page_cache_mobile' ),
 	);
 }
 
@@ -400,7 +401,8 @@ add_action( 'add_option_' . KEEL_SETTINGS_OPTION, 'keel_page_cache_sync', 30 );
  * @return string
  */
 function keel_page_cache_build_id() {
-	return KEEL_VERSION . '|' . ( defined( 'KEEL_EDITION' ) ? KEEL_EDITION : '' ) . '|' . plugin_basename( KEEL_FILE );
+	// The settings part makes cached pages pick up new headers or rules without a version change.
+	return KEEL_VERSION . '|' . ( defined( 'KEEL_EDITION' ) ? KEEL_EDITION : '' ) . '|' . plugin_basename( KEEL_FILE ) . '|' . substr( md5( (string) wp_json_encode( keel_page_cache_config() ) ), 0, 10 );
 }
 
 // Switching between Keel and Keel Pro deactivates one copy.
@@ -421,7 +423,7 @@ add_action(
 			return; // A known problem the panel explains; "Check again" retries.
 		}
 		set_transient( 'keel_page_cache_heal', 1, 10 * MINUTE_IN_SECONDS );
-		keel_page_cache_sync( false ); // Keep the pages already cached.
+		keel_page_cache_sync(); // Settings changed: cached copies carry the old headers.
 	}
 );
 

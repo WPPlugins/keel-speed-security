@@ -4,7 +4,7 @@ Tags: security, cache, performance, seo, firewall
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.12
+Stable tag: 1.2.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -164,6 +164,19 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 
 == Changelog ==
 
+= 1.2.13 =
+* Backups: tabs, a "Create backup" choice (full site, database, files, plugins, themes, uploads), email a backup (or a 30-day link when it is too big) and a weekly check that every backup can be restored.
+* CDN support, a separate page cache for phones, an autosave interval and WooCommerce cart fragments only where needed.
+* Scheduled tasks: see, run, pause and delete every WP-Cron task. Switch to another user and back.
+* Plugin update rules and an update window, with a log of every update.
+* robots.txt and .htaccess editors with safety checks. Import from Yoast, Rank Math, All in One SEO, SEOPress and Redirection.
+* Media tools: missing alt text, regenerate thumbnails, replace a file at the same address.
+* Email: a check of your domain's SPF, DKIM and DMARC records with what to add.
+* HTTPS: http:// files on https pages are fixed automatically.
+* Safer defaults: HSTS, no folder listing in uploads, readme.html removed, and WordPress 7.0's AI features switched off (one click to switch them on).
+* Trashing a published page offers a redirect for its address. Links to scheduled posts are no longer reported as broken.
+* Fixes: cached pages get new security headers at once, browser caching rules are restored if something removes them, paused scheduled tasks come back when Keel is switched off, and a .htaccess edit that makes pages refuse to load is undone.
+
 = 1.2.12 =
 * Fixed: the daily quick check reported Keel's own scanner file as suspicious after updating to 1.2.11. Keel's files are now compared with the released version instead.
 
@@ -272,6 +285,9 @@ Yes: https://keelwp.com/site-check/ checks any public site for security, speed a
 * First release on WordPress.org.
 
 == Upgrade Notice ==
+
+= 1.2.13 =
+Backups you can email and check, CDN support, scheduled tasks, update rules, editors for robots.txt and .htaccess, media tools, an email domain check and safer defaults.
 
 = 1.2.12 =
 Fixes a false "suspicious file" alert about Keel's own scanner from 1.2.11.

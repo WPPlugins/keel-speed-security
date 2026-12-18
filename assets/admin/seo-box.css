@@ -106,3 +106,22 @@
 .keel-schema__f--wide { grid-column: 1 / -1; }
 .keel-schema__f .description { display: block; margin-top: 2px; }
 .keel-schema__test { margin: 12px 0 0; }
+
+/* Focus keyword and readability */
+.keel-ka__scores { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.keel-ka__score { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #f0f0f1; }
+.keel-ka__score.is-good { background: #e6f4ea; color: #0a6b2d; }
+.keel-ka__score.is-ok { background: #fcf3e3; color: #8a5a00; }
+.keel-ka__score.is-bad { background: #fbe9e9; color: #a3201c; }
+.keel-ka__group { margin-top: 8px; }
+.keel-ka__group summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.keel-ka__list, .keel-ka__links { margin: 4px 0 0; padding: 0; list-style: none; }
+.keel-ka__list li { position: relative; padding: 3px 0 3px 18px; line-height: 1.45; }
+.keel-ka__list li::before { content: ""; position: absolute; left: 2px; top: 9px; width: 9px; height: 9px; border-radius: 50%; background: #c3c4c7; }
+.keel-ka__list li.is-good::before { background: #1e8e3e; }
+.keel-ka__list li.is-ok::before { background: #e3a008; }
+.keel-ka__list li.is-bad::before { background: #d63638; }
+.keel-ka__links li { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; }
+.keel-ka__links a { flex: 1; }
+.keel-ka__linked { font-size: 12px; color: #1e8e3e; }
+.keel-ka__none { color: #646970; }

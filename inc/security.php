@@ -357,6 +357,80 @@ if ( keel_setting( 'hide_wp_version' ) ) {
 	unset( $keel_strip_version );
 }
 
+/**
+ * Delete readme.html from the WordPress folder: it shows the version.
+ */
+function keel_remove_readme() {
+	$file = ABSPATH . 'readme.html';
+	if ( keel_setting( 'hide_wp_version' ) && is_file( $file ) && is_writable( $file ) ) {
+		wp_delete_file( $file );
+	}
+}
+
+/**
+ * Add an empty index.html to the uploads folder and two levels below (year and month).
+ *
+ * @param string $only One folder to check instead of all of them.
+ */
+function keel_uploads_index( $only = '' ) {
+	if ( ! keel_setting( 'uploads_index' ) ) {
+		return;
+	}
+	$base = wp_normalize_path( (string) wp_get_upload_dir()['basedir'] );
+	if ( '' === $base || ! is_dir( $base ) ) {
+		return;
+	}
+	if ( '' !== $only ) {
+		$dirs = 0 === strpos( wp_normalize_path( $only ), $base ) ? array( $only ) : array();
+	} else {
+		$dirs = array_merge( array( $base ), (array) glob( $base . '/*', GLOB_ONLYDIR ), (array) glob( $base . '/*/*', GLOB_ONLYDIR ) );
+	}
+	foreach ( array_slice( $dirs, 0, 1000 ) as $dir ) {
+		if ( is_dir( $dir ) && ! file_exists( $dir . '/index.html' ) && ! file_exists( $dir . '/index.php' ) && is_writable( $dir ) ) {
+			file_put_contents( $dir . '/index.html', '' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+		}
+	}
+}
+
+// New upload folders get one right away; a daily pass covers the rest and readme.html after updates.
+add_filter(
+	'wp_handle_upload',
+	function ( $upload ) {
+		if ( ! empty( $upload['file'] ) ) {
+			keel_uploads_index( dirname( $upload['file'] ) );
+			keel_uploads_index( dirname( $upload['file'], 2 ) );
+		}
+		return $upload;
+	}
+);
+add_action(
+	'admin_init',
+	function () {
+		if ( get_transient( 'keel_folder_tidy' ) || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		set_transient( 'keel_folder_tidy', 1, DAY_IN_SECONDS );
+		keel_uploads_index();
+		keel_remove_readme();
+	}
+);
+add_action(
+	'upgrader_process_complete',
+	function ( $upgrader, $extra ) {
+		if ( 'core' === ( $extra['type'] ?? '' ) ) {
+			keel_remove_readme();
+		}
+	},
+	10,
+	2
+);
+add_action(
+	'update_option_' . KEEL_SETTINGS_OPTION,
+	function () {
+		delete_transient( 'keel_folder_tidy' );
+	}
+);
+
 if ( keel_setting( 'block_user_enum' ) ) {
 	add_action(
 		'template_redirect',
@@ -426,22 +500,21 @@ if ( keel_setting( 'block_user_enum' ) ) {
  * @return string[]
  */
 function keel_security_header_lines() {
-	if ( ! keel_setting( 'security_headers' ) ) {
-		return array();
+	$lines = array();
+	if ( keel_setting( 'security_headers' ) ) {
+		$lines = array(
+			'X-Content-Type-Options: nosniff',
+			'X-Frame-Options: SAMEORIGIN',
+			'Referrer-Policy: strict-origin-when-cross-origin',
+			'Permissions-Policy: geolocation=(), microphone=(), camera=()', // No payment=(): it blocks Apple Pay and Google Pay.
+		);
+		if ( ( keel_setting( 'hsts_site' ) || keel_setting( 'hsts' ) ) && 0 === strpos( home_url(), 'https://' ) ) {
+			$lines[] = 'Strict-Transport-Security: max-age=31536000' . ( keel_setting( 'hsts' ) ? '; includeSubDomains' : '' );
+		}
 	}
 
-	$lines = array(
-		'X-Content-Type-Options: nosniff',
-		'X-Frame-Options: SAMEORIGIN',
-		'Referrer-Policy: strict-origin-when-cross-origin',
-		'Permissions-Policy: geolocation=(), microphone=(), camera=()', // No payment=(): it blocks Apple Pay and Google Pay.
-	);
-
-	if ( keel_setting( 'hsts' ) && 0 === strpos( home_url(), 'https://' ) ) {
-		$lines[] = 'Strict-Transport-Security: max-age=31536000; includeSubDomains';
-	}
-
-	return $lines;
+	// Content-Security-Policy and upgrade-insecure-requests.
+	return apply_filters( 'keel_security_header_lines', $lines );
 }
 
 add_action(

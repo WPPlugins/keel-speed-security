@@ -159,6 +159,21 @@ add_action(
 	2
 );
 
+// Once a day: put the rules back if something rewrote .htaccess without them.
+add_action(
+	'admin_init',
+	function () {
+		if ( ! keel_setting( 'browser_cache_enabled' ) || get_transient( 'keel_browser_cache_heal' ) || ! current_user_can( 'manage_options' ) || wp_doing_ajax() ) {
+			return;
+		}
+		set_transient( 'keel_browser_cache_heal', 1, DAY_IN_SECONDS );
+		$file = ( function_exists( 'get_home_path' ) ? get_home_path() : ABSPATH ) . '.htaccess';
+		if ( ! file_exists( $file ) || false === strpos( (string) keel_read_file( $file ), '# BEGIN ' . KEEL_BROWSER_CACHE_MARKER ) ) {
+			keel_apply_browser_cache_rules();
+		}
+	}
+);
+
 /**
  * Check a static file's response headers (for the admin panel).
  *

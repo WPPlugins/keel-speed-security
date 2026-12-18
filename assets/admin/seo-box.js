@@ -6,8 +6,8 @@
         return;
     }
 
-    var title = document.getElementById('keel-seo-title');
-    var desc = document.getElementById('keel-seo-description');
+    var title = document.getElementById('keel-seo-field-title');
+    var desc = document.getElementById('keel-seo-field-desc');
     var previewTitle = box.querySelector('[data-mp-preview="title"]');
     var previewDesc = box.querySelector('[data-mp-preview="desc"]');
 

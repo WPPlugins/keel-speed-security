@@ -43,8 +43,14 @@ add_action(
 
 		wp_register_style( 'keel-maintenance', KEEL_URI . '/assets/css/maintenance.css', array(), KEEL_VERSION );
 		nocache_headers();
-		status_header( 503 );
-		header( 'Retry-After: 3600' );
+		// Coming soon: a normal page Google may not index yet. Maintenance: "try again later".
+		if ( 'soon' === keel_setting( 'maintenance_type' ) ) {
+			status_header( 200 );
+			header( 'X-Robots-Tag: noindex, nofollow' );
+		} else {
+			status_header( 503 );
+			header( 'Retry-After: 3600' );
+		}
 		header( 'Content-Type: text/html; charset=' . get_option( 'blog_charset' ) );
 		?>
 <!doctype html>
@@ -52,7 +58,7 @@ add_action(
 <head>
 	<meta charset="<?php bloginfo( 'charset' ); ?>">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<meta name="robots" content="noindex">
+	<meta name="robots" content="noindex, nofollow">
 	<title><?php echo esc_html( $title . ' | ' . $name ); ?></title>
 	<?php wp_print_styles( 'keel-maintenance' ); ?>
 </head>
@@ -85,8 +91,8 @@ add_action(
 		$url = function_exists( 'keel_admin_url' ) ? keel_admin_url( 'tools', 'maintenance' ) : admin_url();
 		printf(
 			'<div class="notice notice-warning' . ( 'free' === keel_edition() ? ' is-dismissible' : '' ) . '"><p><strong>%1$s</strong> %2$s <a href="%3$s">%4$s</a></p></div>',
-			esc_html__( 'Maintenance mode is on.', 'keel-speed-security' ),
-			esc_html__( 'Visitors see the "back soon" page.', 'keel-speed-security' ),
+			esc_html( 'soon' === keel_setting( 'maintenance_type' ) ? __( 'The coming soon page is on.', 'keel-speed-security' ) : __( 'Maintenance mode is on.', 'keel-speed-security' ) ),
+			esc_html__( 'Visitors do not see the site yet.', 'keel-speed-security' ),
 			esc_url( $url ),
 			esc_html__( 'Turn it off', 'keel-speed-security' )
 		);

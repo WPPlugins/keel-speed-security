@@ -82,7 +82,10 @@ if ( ! function_exists( 'keel_pc_cache_file' ) ) {
 			|| ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && 'https' === strtolower( (string) $_SERVER['HTTP_X_FORWARDED_PROTO'] ) )
 			|| ( isset( $_SERVER['SERVER_PORT'] ) && 443 === (int) $_SERVER['SERVER_PORT'] );
 
-		return rtrim( $c['dir'], '/' ) . '/' . $host . rtrim( $path, '/' ) . '/index' . ( $https ? '-https' : '' ) . '.html';
+		// Phones get their own copy when the theme sends them different HTML (same test as wp_is_mobile()).
+		$mobile = ! empty( $c['mobile'] ) && isset( $_SERVER['HTTP_USER_AGENT'] ) && preg_match( '/Mobile|Android|Silk\/|Kindle|BlackBerry|Opera Mini|Opera Mobi/', (string) $_SERVER['HTTP_USER_AGENT'] );
+
+		return rtrim( $c['dir'], '/' ) . '/' . $host . rtrim( $path, '/' ) . '/index' . ( $https ? '-https' : '' ) . ( $mobile ? '-mobile' : '' ) . '.html';
 	}
 }
 // phpcs:enable

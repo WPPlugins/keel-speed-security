@@ -132,3 +132,104 @@ add_action(
 		}
 	}
 );
+
+/**
+ * Copy a menu with all its items, keeping the nesting. Returns the new menu ID.
+ *
+ * @param int $menu_id Menu term ID.
+ * @return int|WP_Error
+ */
+function keel_duplicate_menu( $menu_id ) {
+	$menu = wp_get_nav_menu_object( $menu_id );
+	if ( ! $menu ) {
+		return new WP_Error( 'keel_menu', __( 'Menu not found.', 'keel-speed-security' ) );
+	}
+	$name = $menu->name;
+	/* translators: %s: menu name */
+	$base = sprintf( __( '%s (copy)', 'keel-speed-security' ), $name );
+	$new  = $base;
+	for ( $i = 2; wp_get_nav_menu_object( $new ); $i++ ) {
+		$new = $base . ' ' . $i;
+	}
+	$new_id = wp_create_nav_menu( $new );
+	if ( is_wp_error( $new_id ) ) {
+		return $new_id;
+	}
+	$map   = array();
+	$items = (array) wp_get_nav_menu_items( $menu->term_id, array( 'post_status' => 'any' ) );
+	// Parents come before children in menu order.
+	usort( $items, function ( $a, $b ) { return $a->menu_order <=> $b->menu_order; } );
+	foreach ( $items as $item ) {
+		$map[ $item->ID ] = wp_update_nav_menu_item(
+			$new_id,
+			0,
+			array(
+				'menu-item-object-id'   => $item->object_id,
+				'menu-item-object'      => $item->object,
+				'menu-item-parent-id'   => (int) ( $map[ (int) $item->menu_item_parent ] ?? 0 ),
+				'menu-item-position'    => $item->menu_order,
+				'menu-item-type'        => $item->type,
+				'menu-item-title'       => $item->title,
+				'menu-item-url'         => $item->url,
+				'menu-item-description' => $item->description,
+				'menu-item-attr-title'  => $item->attr_title,
+				'menu-item-target'      => $item->target,
+				'menu-item-classes'     => implode( ' ', array_filter( (array) $item->classes ) ),
+				'menu-item-xfn'         => $item->xfn,
+				'menu-item-status'      => 'publish',
+			)
+		);
+	}
+	return $new_id;
+}
+
+add_action(
+	'admin_post_keel_duplicate_menu',
+	function () {
+		$id = isset( $_GET['menu'] ) ? absint( $_GET['menu'] ) : 0;
+		check_admin_referer( 'keel_duplicate_menu_' . $id );
+		if ( ! current_user_can( 'edit_theme_options' ) ) {
+			wp_die( esc_html__( 'Not allowed.', 'keel-speed-security' ) );
+		}
+		$new = keel_duplicate_menu( $id );
+		if ( is_wp_error( $new ) ) {
+			wp_die( esc_html( $new->get_error_message() ) );
+		}
+		wp_safe_redirect( admin_url( 'nav-menus.php?action=edit&menu=' . (int) $new ) );
+		exit;
+	}
+);
+
+// "Duplicate this menu" under the menu editor.
+add_action(
+	'admin_footer-nav-menus.php',
+	function () {
+		global $nav_menu_selected_id;
+		if ( empty( $nav_menu_selected_id ) || ! current_user_can( 'edit_theme_options' ) ) {
+			return;
+		}
+		$url = add_query_arg(
+			array(
+				'action'   => 'keel_duplicate_menu',
+				'menu'     => (int) $nav_menu_selected_id,
+				'_wpnonce' => wp_create_nonce( 'keel_duplicate_menu_' . (int) $nav_menu_selected_id ),
+			),
+			admin_url( 'admin-post.php' )
+		);
+		?>
+		<script>
+		( function () {
+			var box = document.querySelector( '#nav-menu-footer .major-publishing-actions' ) || document.querySelector( '#nav-menu-footer' );
+			if ( ! box ) { return; }
+			var a = document.createElement( 'a' );
+			a.href = <?php echo wp_json_encode( esc_url_raw( $url ) ); ?>;
+			a.className = 'button';
+			a.style.marginInlineStart = '8px';
+			a.textContent = <?php echo wp_json_encode( __( 'Duplicate this menu', 'keel-speed-security' ) ); ?>;
+			var save = box.querySelector( '.publishing-action' );
+			( save || box ).appendChild( a );
+		}() );
+		</script>
+		<?php
+	}
+);
